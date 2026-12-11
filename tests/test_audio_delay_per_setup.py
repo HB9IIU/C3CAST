@@ -46,7 +46,7 @@ class DelayPerSetup(unittest.TestCase):
         saved = {}
         with patch.object(web, "load_config", return_value={"audio_delays": {"Other|auto": 30}}),              patch.object(web, "write_config", side_effect=lambda **kw: saved.update(kw)):
             ok = web.app.test_client().post("/api/audio-delay", json={"camera": "C920", "audio": "auto", "delay": -60})
-            bad = web.app.test_client().post("/api/audio-delay", json={"camera": "C920", "audio": "auto", "delay": 900})
+            bad = web.app.test_client().post("/api/audio-delay", json={"camera": "C920", "audio": "auto", "delay": 3500})
         self.assertEqual(ok.status_code, 200)
         self.assertEqual(saved["audio_delays"], {"Other|auto": 30, "C920|auto": -60})
         self.assertEqual(bad.status_code, 400)

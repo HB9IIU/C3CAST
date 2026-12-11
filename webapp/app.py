@@ -21,9 +21,11 @@ APP_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(APP_DIR))
 import bandplan  # noqa: E402
 import camera  # noqa: E402
+import obs_receiver  # noqa: E402
+import debug  # noqa: E402
+import tuner_assignment  # noqa: E402
 import paths  # noqa: E402
 import qo100_enc  # noqa: E402
-import clap_test  # noqa: E402
 import flasher  # noqa: E402
 import version  # noqa: E402
 import receivers  # noqa: E402
@@ -31,8 +33,6 @@ from window_session import WindowLease
 from cpu_load import CpuLoad
 
 PICTURES = Path(os.environ.get("DATV_PICTURES", paths.DATA / "pictures"))
-VIDEOS = paths.DATA / "videos"
-VIDEO_EXTS = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".ts", ".m4v"}
 CONFIG = paths.DATA / "config.json"                    # remembered board: {"port": "COM4", "serial": "<USB serial number>"}
 FREQ_DEFAULT = "2405.000"                           # uplink MHz until you choose another
 FREQ_MIN, FREQ_MAX = 2300.0, 2450.0                 # the firmware refuses anything outside; the whole signal must fit
@@ -49,7 +49,9 @@ CPU = CpuLoad()
 lock = threading.Lock()
 conn = {"connected": False, "port": "", "serial": "", "info": "", "how": "", "candidates": [], "tried": []}
 tx = {"state": "idle", "proc": None, "t0": 0.0, "log": collections.deque(maxlen=60),
-      "error": "", "buffer": "", "packets": "", "stopping": False, "settings": None}
+      "error": "", "buffer": "", "packets": "", "stopping": False, "settings": None,
+      "stream": "", "buf_lo": None, "pad": 0.0, "pad_bad": 0, "underruns": 0, "pk": None, "end": None, "lag": (0.0, 0.0),
+      "hist": collections.deque(maxlen=90), "events": collections.deque(maxlen=80), "flags": set(), "under_seen": 0}
 flash = {"state": "idle", "port": "", "log": collections.deque(maxlen=40), "percent": 0, "error": "", "result": ""}
 
 
@@ -59,6 +61,7 @@ def probe(port):
     s = serial.Serial()
     s.port, s.baudrate, s.timeout = port, 115200, 0.2
     s.dtr = s.rts = False
+    started = time.perf_counter()
     try:
         s.open()
         buf = b""
@@ -70,8 +73,10 @@ def probe(port):
             if b"ESP32DATV " in buf:
                 break
         line = next((l for l in buf.decode(errors="replace").splitlines() if l.startswith("ESP32DATV ")), "")
+        debug.log("BOARD", f"{port}: " + (f"answers '{line}'" if line else f"opened, but no answer ({len(buf)} bytes received)") + f" ({debug.ms(started)})")
         return line
-    except (serial.SerialException, OSError):
+    except (serial.SerialException, OSError) as error:
+        debug.log("BOARD", f"{port}: cannot be used, another program may hold it: {error} ({debug.ms(started)})")
         return ""
     finally:
         s.close()
@@ -232,73 +237,192 @@ def find_esp():
             "saved_missing": missing}
 
 
-def list_videos():
-    VIDEOS.mkdir(parents=True, exist_ok=True)
-    return sorted(p.name for p in VIDEOS.iterdir() if p.is_file() and not p.is_symlink() and p.suffix.lower() in VIDEO_EXTS)
-
-
-@app.get("/api/videos")
-def api_videos():
-    return jsonify(list_videos())
-
-
-@app.get("/api/video-info")
-def api_video_info():
-    """A plain-words description of the chosen video, and a warning when it is too heavy to decode live."""
-    name = request.args.get("name", "")
-    if name not in list_videos():
-        abort(404)
-    from stream_tx import video_info
-    try:
-        return jsonify(video_info(VIDEOS / name))
-    except ValueError as exc:
-        return jsonify(error=str(exc)), 400
-
-
-@app.get("/videos/<path:name>")
-def video_file(name):
-    if name not in list_videos():
-        abort(404)
-    return send_from_directory(VIDEOS, name, conditional=True)
-
-
 def list_pictures():
     PICTURES.mkdir(parents=True, exist_ok=True)
     return sorted(p.name for p in PICTURES.iterdir() if p.suffix.lower() in EXTS and p.is_file())
 
 
+PAD_WARNING = 0.12              # more padding than this for 2 reports in a row (normal is about 5 %): the encoder is not keeping up
+WARMUP_S = 30                  # after going on air the encoder and the receivers settle: no lag or padding warning yet
+LAG_MIN_S = 2                   # a smaller lag of the encoder's input is not worth a warning
+LAG_SHOWN_S = 20                # an ffmpeg "lag of" report stays in the message box this long
+BUFFER_LOW = 300                # ESP buffer pairs: the target is 2500..7000
+
+
+def explain(error, log):
+    """An error of the transmitter in plain words."""
+    text = "\n".join(log) + "\n" + (error or "")
+    port = re.search(r"could not open port '(\w+)'", text)
+    if port and ("Access is denied" in text or "PermissionError" in text):
+        return (f"{port.group(1)} is used by another program (a serial monitor, DishCombiner or a second C3CAST, for example). "
+                "Close it, then press Start again.")
+    if "does not answer INFO" in text:
+        return "The board does not answer. Unplug it and plug it in again, or flash the firmware with the Flash button."
+    if "could not open port" in text:
+        return "The board's USB port cannot be opened. Is it still plugged in? Press Check."
+    if "ffmpeg not found" in text:
+        return "ffmpeg is missing from the C3CAST folder (tools/ffmpeg/bin). Install C3CAST again."
+    if "ffmpeg stopped" in text and "obs:" in text:
+        return "OBS stopped sending, so the transmission ended. Start Streaming in OBS again, then press Start."
+    if (e := re.search(r"ffmpeg stopped \(exit (-?\d+)\)", text)):
+        return f"The video encoder stopped (exit {e.group(1)}). Details below."
+    if "H.266 needs" in text:
+        return "This ffmpeg cannot encode H.266. Choose H.265."
+    return error or ""
+
+
+def warming_up():
+    """True in the first seconds on air (the caller holds the lock)."""
+    return bool(tx["t0"]) and tx["state"] == "transmitting" and time.time() - tx["t0"] < WARMUP_S
+
+
+def _event(level, text):
+    """One line of the event list (the caller holds the lock). The same text twice in a row is kept once."""
+    if tx["events"] and tx["events"][-1]["text"] == text:
+        return
+    tx["events"].append(dict(time=time.strftime("%H:%M:%S"), level=level, text=text))
+
+
+def _health_events():
+    """Events for the changes of the health of a transmission (the caller holds the lock)."""
+    lag, seen = tx["lag"]
+    now = {
+        "lag": time.time() - seen < LAG_SHOWN_S and lag >= LAG_MIN_S and not warming_up(),
+        "pad": tx["pad_bad"] >= 2 and not warming_up(),
+        "low": tx["buf_lo"] is not None and tx["buf_lo"] < BUFFER_LOW,
+    }
+    words = {"lag": (f"The encoder is {lag:.0f} s behind real time", "The encoder has caught up"),
+             "pad": (f"Padding is high ({tx['pad'] * 100:.0f} %, normal is about 5 %): the encoder is struggling", "Padding is back to normal"),
+             "low": ("The board's buffer is running low", "The board's buffer has recovered")}
+    for key, active in now.items():
+        if active and key not in tx["flags"]:
+            tx["flags"].add(key)
+            _event("warn", words[key][0])
+        elif not active and key in tx["flags"]:
+            tx["flags"].discard(key)
+            _event("ok", words[key][1])
+    if tx["underruns"] > tx["under_seen"]:
+        _event("warn", f"The board ran out of data ({tx['underruns']} time(s) so far): the picture may glitch")
+        tx["under_seen"] = tx["underruns"]
+
+
+def build_messages():
+    """The few plain-language lines of the message box (the caller holds the lock). level: ok, warn, bad or info."""
+    out, state = [], tx["state"]
+    s = tx["settings"] or {}
+    head = tx["stream"].split(", mux")[0] if tx["stream"] else ""
+    if state == "error":
+        out.append(("bad", explain(tx["error"], tx["log"]) or "The transmission stopped."))
+    elif state == "starting":
+        joined = "\n".join(tx["log"])
+        if "calibration" in joined:
+            out.append(("ok", "Board opened and set up"))
+        if head:
+            out.append(("ok", "Encoder: " + head))
+        out.append(("info", "Starting: waiting for the first symbols..."))
+    elif state in ("transmitting", "stopping"):
+        sr, fec = s.get("sr"), s.get("fec")
+        line = ("On air" if state == "transmitting" else "Stopping")
+        if s:
+            line += f" · {s.get('freq')} MHz · {int(sr) // 1000} kS/s · FEC {fec}"
+        out.append(("info", line + (f" · {head}" if head else "")))
+        if receivers.is_local():
+            out.append(("info", "Local mode: your receiver hears only your own transmitter."))
+        if tx["underruns"]:
+            out.append(("warn", f"The board ran out of data {tx['underruns']} time(s), so the picture may glitch. "
+                                "Use a lighter codec or a lower symbol rate."))
+        elif tx["buf_lo"] is not None and tx["buf_lo"] < BUFFER_LOW:
+            out.append(("warn", "The board's buffer is running low: the PC is not keeping up."))
+        elif tx["buf_lo"] is not None:
+            out.append(("ok", "Board buffer healthy"))
+        lag, seen = tx["lag"]
+        if warming_up():
+            out.append(("info", "Starting up: the encoder and the receivers need a few seconds to settle."))
+        elif time.time() - seen < LAG_SHOWN_S and lag >= LAG_MIN_S:
+            out.append(("warn", f"The encoder is {lag:.0f} seconds behind real time: this PC cannot keep up with this codec. "
+                                "Use H.264 or H.265 (GPU), a lower symbol rate, or close other programs."))
+        elif tx["pad_bad"] >= 2 and not warming_up():
+            out.append(("warn", f"The encoder is not keeping up ({tx['pad'] * 100:.0f} % padding, normal is about 5 %). "
+                                "Use H.264 or H.265 (GPU), or close other programs."))
+        elif tx["pk"] and not warming_up():
+            out.append(("ok", f"Encoder keeping up ({tx['pad'] * 100:.0f} % padding)"))
+    elif tx["end"]:
+        underruns, late = tx["end"]
+        out.append(("warn" if underruns else "ok", "Transmission ended" + (f": the board ran out of data {underruns} time(s)." if underruns else ".")))
+    if s.get("source") == "obs" and state in ("starting", "transmitting") and not (tx["pk"] and tx["pk"][0]):
+        out.append(("info", "Waiting for the first picture from OBS..."))
+    return [dict(level=level, text=text) for level, text in out]
+
+
 def reader(proc):
     for line in proc.stdout:
+        debug.log("TX", line.rstrip())
         line = line.rstrip()
         if not line:
             continue
         with lock:
             tx["log"].append(line)
-            m = re.search(r"ESP buffer (\d+)\.\.(\d+) pairs, TS packets: (\d+) from the source, (\d+) null", line)
+            m = re.search(r"ESP buffer (\d+)\.\.(\d+) pairs, TS packets: (\d+) from the source, (\d+) null(?:, underruns (\d+))?", line)
             if m:
                 tx["buffer"] = f"{m.group(1)}..{m.group(2)} pairs"
                 tx["packets"] = f"{m.group(3)} picture / {m.group(4)} null"
+                source, nulls = int(m.group(3)), int(m.group(4))
+                if tx["pk"]:                                    # the share of padding in the last two seconds
+                    ds, dn = source - tx["pk"][0], nulls - tx["pk"][1]
+                    tx["pad"] = dn / (ds + dn) if ds + dn > 0 else 0.0
+                    tx["pad_bad"] = tx["pad_bad"] + 1 if tx["pad"] > PAD_WARNING else 0
+                tx["pk"] = (source, nulls)
+                tx["buf_lo"] = int(m.group(1)) if int(m.group(1)) < 10 ** 8 else None
+                if m.group(5) is not None:
+                    tx["underruns"] = int(m.group(5))
+                tx["hist"].append([tx["buf_lo"], int(m.group(2)), round(tx["pad"] * 100, 1) if tx["pk"] and tx["pad_bad"] >= 0 else None])
+                _health_events()
+            elif (g := re.search(r"after a lag of ([\d.]+)s", line)):      # ffmpeg: its input arrived late, the encoder is behind real time
+                tx["lag"] = (float(g.group(1)), time.time())
+                _health_events()
+            elif re.match(r"(clock|picture|camera): ", line):
+                tx["stream"] = line.split(": ", 1)[1]
+                _event("info", "Encoder started: " + tx["stream"].split(", mux")[0])
+            elif line.startswith("calibration "):
+                _event("info", "Board opened and set up")
+            elif line.startswith("ffmpeg: "):                       # anything else ffmpeg says
+                if "Svt[info]" in line or "SVT [" in line:          # the AV1 encoder's start-up report: in the raw output only
+                    pass
+                elif "private data stream" in line:
+                    _event("info", "AV1 is sent as private data: only receivers that know AV1 (like C3CAST's) can show it")
+                else:
+                    _event("info", ("ffmpeg: " + line[8:].strip())[:140])
+            elif "TX END" in line and (e := re.search(r"underruns=(\d+) late_slots=(\d+)", line)):
+                tx["end"] = (int(e.group(1)), int(e.group(2)))
+                _event("warn" if tx["end"][0] else "info",
+                       "Transmission ended" + (f": the board ran out of data {tx['end'][0]} time(s)" if tx["end"][0] else ""))
             elif line.startswith("OK QPSKT") and tx["state"] == "starting":
                 tx["state"] = "transmitting"
                 tx["t0"] = time.time()
+                _event("ok", "Transmission started" + (" (Local mode)" if receivers.is_local() else ""))
             elif line.startswith("ERR") or "Traceback" in line:
                 tx["error"] = line
     rc = proc.wait()
+    obs.forward_to(None)                                    # the OBS relay has no reader any more
     with lock:
         if rc and not tx["stopping"] and not tx["error"]:
             tx["error"] = f"transmitter exited with code {rc}"
         tx["state"] = "error" if tx["error"] and not tx["stopping"] else "idle"
+        if tx["state"] == "error":
+            _event("bad", explain(tx["error"], tx["log"]) or "The transmission stopped")
         tx["proc"] = None
         tx["stopping"] = False
 
 
 def stop_tx(wait=10.0):
+    debug.log("TX", f"stop requested (state {tx['state']})")
     with lock:
         proc = tx["proc"]
         if proc is None:
             return False
         tx["stopping"] = True
         tx["state"] = "stopping"
+        _event("info", "Stop requested")
     try:
         proc.send_signal(signal.CTRL_BREAK_EVENT if os.name == "nt" else signal.SIGINT)
         proc.wait(timeout=wait)
@@ -315,6 +439,8 @@ def stop_tx(wait=10.0):
 
 atexit.register(stop_tx, 5.0)
 atexit.register(camera.stop_previews)
+obs = obs_receiver.ObsReceiver(qo100_enc.OBS_PORT, qo100_enc.FFMPEG, qo100_enc.OBS_LATENCY_US)
+atexit.register(obs.stop)
 
 
 @app.context_processor
@@ -405,7 +531,10 @@ def api_connection():
     with lock:
         if tx["proc"] is not None or tx["state"] in ("starting", "stopping") or flash["state"] == "flashing":
             return jsonify(**conn, busy=True)
+    started = time.perf_counter()
+    debug.log("BOARD", "checking; Espressif ports: " + (", ".join(f"{p} ({s})" for p, s in espressif_ports().items()) or "none") + f"; saved: {load_config().get('port') or '-'}")
     result = find_esp()
+    debug.log("BOARD", (f"connected on {result['port']} ({result['how']})" if result["connected"] else f"not connected, {len(result['candidates'])} candidate(s)") + f" ({debug.ms(started)})")
     with lock:
         conn.update({"tried": [], **result})
     return jsonify(**{"tried": [], **result}, busy=False)
@@ -590,15 +719,15 @@ def saved_delay(cfg, camera_name, audio):
 
 @app.post("/api/audio-delay")
 def api_audio_delay_save():
-    """Remember the delay for this camera and sound source right away (the + / - buttons and Apply after Detect)."""
+    """Remember the delay for this camera and sound source right away (the slider)."""
     d = request.get_json(silent=True) or {}
     name, audio = str(d.get("camera", "")), str(d.get("audio", ""))
     try:
         delay = int(d["delay"])
     except (KeyError, TypeError, ValueError):
         return jsonify(error="audio delay must be a number"), 400
-    if not name or not audio or not -500 <= delay <= 500:
-        return jsonify(error="camera, sound source and a delay of -500 to 500 ms are required"), 400
+    if not name or not audio or not -3000 <= delay <= 3000:
+        return jsonify(error="camera, sound source and a delay of -3000 to 3000 ms are required"), 400
     table = load_config().get("audio_delays")
     write_config(audio_delays={**(table if isinstance(table, dict) else {}), f"{name}|{audio}": delay})
     return jsonify(ok=True, delay=delay)
@@ -611,48 +740,38 @@ def api_audio_delay():
     return jsonify(delay=delay, saved=saved)
 
 
-@app.post("/api/audio/detect")
-def api_audio_detect():
-    """Experimental clap test: start recording the camera and its microphone while the user claps; the page follows it with
-    /api/audio/detect/status and /api/audio/detect/frame (clap_test.py, sound_sync.py from QOCAST). Nothing is saved."""
-    d = request.get_json(silent=True) or {}
-    chosen = next((c for c in camera.cameras() if c["name"] == d.get("camera")), None)
-    if chosen is None:
-        return jsonify(error="unknown camera: reload the camera list"), 400
-    choice = d.get("audio", "auto")
-    mic = chosen["mic"] if choice == "auto" else "" if choice == "none" else choice
-    if not mic or (choice not in ("auto", "none") and choice not in camera.audio_devices()):
-        return jsonify(error="choose a microphone first"), 400
+@app.post("/api/obs-listen")
+def api_obs_listen():
+    """The OBS source is chosen (listen for OBS) or left (stop listening). A running OBS transmission keeps the listener."""
+    on = (request.get_json(silent=True) or {}).get("on")
+    if not isinstance(on, bool):
+        return jsonify(error="on must be true or false"), 400
     with lock:
-        if tx["proc"] is not None or tx["state"] in ("starting", "stopping"):
-            return jsonify(error="stop the transmission first"), 409
-    camera.stop_previews()                      # a preview holds the camera
-    time.sleep(0.5)
-    setup = get_setup()
-    try:                                        # the transmission's own command, as on air (see clap_test._command)
-        from stream_tx import build as build_stream
-        sr, fec = int(d.get("sr", 500000)), d.get("fec", "3/4")
-        if sr not in SYMBOL_RATES or fec not in FECS:
-            return jsonify(error="value outside the allowed list"), 400
-        _, transmit = build_stream("camera", "", sr // 1000, fec, setup["callsign"], setup["locator"],
-                                      setup["clock_ahead"], time.time(), chosen["name"], mic, 0, d.get("codec", "h265"), "",
-                                      camera.uses_separate_audio(chosen["mic"], mic), look_of(setup))
-    except (KeyError, ValueError, TypeError) as exc:
-        return jsonify(error=f"cannot prepare the recording: {exc}"), 400
-    if not clap_test.start(transmit, mic):
-        return jsonify(error="a measurement is already running"), 409
-    return jsonify(ok=True, seconds=clap_test.SECONDS, mic=mic)
+        busy_obs = tx["proc"] is not None and (tx["settings"] or {}).get("source") == "obs"
+    if on:
+        obs.start()
+    elif not busy_obs:
+        obs.stop()
+    return jsonify(obs.status())
 
 
-@app.get("/api/audio/detect/status")
-def api_audio_detect_status():
-    return jsonify(clap_test.snapshot())
+@app.get("/api/obs-preview")
+def api_obs_preview():
+    """Live MJPEG picture of what OBS sends (while the listener runs)."""
+    if not obs.running:
+        abort(409)
 
-
-@app.get("/api/audio/detect/frame")
-def api_audio_detect_frame():
-    data = clap_test.frame()
-    return Response(data, mimetype="image/jpeg", headers={"Cache-Control": "no-store"}) if data else ("", 204)
+    def frames():
+        last = 0
+        while obs.running:
+            count, jpeg = obs.frame()
+            if count != last and jpeg:
+                last = count
+                yield (b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n" % len(jpeg)) + jpeg + b"\r\n"
+            else:
+                time.sleep(0.04)
+    return Response(stream_with_context(frames()), mimetype="multipart/x-mixed-replace; boundary=frame",
+                    headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/camera-preview")
@@ -666,10 +785,6 @@ def api_camera_preview():
         abort(404)
     return Response(stream_with_context(camera.preview_stream(name, get_setup()["callsign"], look_of(get_setup()))),
                     mimetype="multipart/x-mixed-replace; boundary=frame", headers={"Cache-Control": "no-store"})
-
-
-PLAYER_EXE = paths.PLAYER / "HB9IIU-Experimental-H266-Player.exe"
-player = {"proc": None}
 
 
 @app.get('/api/receivers')
@@ -686,29 +801,6 @@ def api_receiver_start(number):
         return jsonify(error=str(exc)), 400
 
 
-@app.get("/api/player")
-def api_player():
-    """Is the optional H.266 Player present (folder H266-Player next to C3CAST.exe)? The page shows its button only then."""
-    return jsonify(available=PLAYER_EXE.is_file())
-
-
-@app.post("/api/player/open")
-def api_player_open():
-    """Start the H.266 Player as its own program (it keeps running if C3CAST is closed). One window at a time."""
-    if not PLAYER_EXE.is_file():
-        return jsonify(error="the H.266 Player is not installed: the folder H266-Player is missing"), 404
-    proc = player["proc"]
-    if proc is not None and proc.poll() is None:
-        return jsonify(ok=True, already=True)
-    try:
-        flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-        player["proc"] = subprocess.Popen([str(PLAYER_EXE)], cwd=str(PLAYER_EXE.parent), creationflags=flags, close_fds=True,
-                                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except OSError as exc:
-        return jsonify(error=f"could not start the player: {exc}"), 500
-    return jsonify(ok=True)
-
-
 @app.get("/api/bandplan")
 def api_bandplan():
     """QO-100 slot rules (QOCAST's bandplan.py) for the spectrum, the downlink-to-uplink offset and the remembered frequency."""
@@ -721,9 +813,11 @@ def api_bandplan():
 def api_plan():
     try:
         sr, fec, source = int(request.args.get("sr", 0)), request.args.get("fec", ""), request.args.get("source", "picture")
-        if sr not in SYMBOL_RATES or fec not in FECS or source not in ("picture", "clock", "camera", "video"):
+        if sr not in SYMBOL_RATES or fec not in FECS or source not in ("picture", "clock", "camera", "obs"):
             raise ValueError
-        return jsonify(qo100_enc.plan(sr // 1000, fec, source, request.args.get("codec", "h265")))
+        name = request.args.get("picture", "")
+        picture = str(PICTURES / name) if source == "picture" and name in list_pictures() else None
+        return jsonify(qo100_enc.plan(sr // 1000, fec, source, request.args.get("codec", "h265"), picture))
     except ValueError:
         abort(400)
 
@@ -734,7 +828,20 @@ def api_status():
         running = tx["state"] == "transmitting"
         return jsonify(state=tx["state"], error=tx["error"], buffer=tx["buffer"], packets=tx["packets"], cpu_percent=CPU.percent(),
                        elapsed=round(time.time() - tx["t0"]) if running else 0,
-                       settings=tx["settings"], log=list(tx["log"])[-25:], flashing=flash["state"] == "flashing")
+                       local=receivers.is_local(), obs=obs.status(), settings=tx["settings"], messages=build_messages(), chart=list(tx["hist"]), events=list(tx["events"]), log=list(tx["log"])[-25:], flashing=flash["state"] == "flashing")
+
+
+@app.post("/api/mode")
+def api_mode():
+    """The Satellite | Local switch (Local mode: practise at home, the receivers listen to our own transmitter)."""
+    local = (request.get_json(silent=True) or {}).get("local")
+    if not isinstance(local, bool):
+        return jsonify(error="local must be true or false"), 400
+    with lock:
+        if tx["proc"] is not None or tx["state"] in ("starting", "stopping"):
+            return jsonify(error="stop the transmission first"), 409
+    receivers.set_local(local)
+    return jsonify(local=local)
 
 
 @app.post("/api/start")
@@ -742,7 +849,7 @@ def api_start():
     d = request.get_json(silent=True) or {}
     source = d.get("source", "picture")
     codec = d.get("codec", "h265")
-    if codec not in ("h265", "h266"):
+    if codec not in qo100_enc.CODECS:
         return jsonify(error="unknown video codec"), 400
     if codec == "h266":
         try:
@@ -756,21 +863,12 @@ def api_start():
     lo, hi = level_limits()
     if not lo <= level <= hi:
         return jsonify(error=f"output level must be {lo} to {hi} (your limits on the Setup page); zero disables transmission"), 400
-    if source not in ("picture", "clock", "camera", "video"):
+    if source not in ("picture", "clock", "camera", "obs"):
         return jsonify(error="unknown source"), 400
     if not setup_ready():
         return jsonify(error="set your callsign and locator on the Setup page first"), 400
     if source == "picture" and name not in list_pictures():
         return jsonify(error="unknown picture"), 400
-    video_name = d.get("video", "")
-    if source == "video" and video_name not in list_videos():
-        return jsonify(error="unknown video: add a file to the videos folder and press Reload"), 400
-    if source == "video":
-        try:
-            from stream_tx import video_has_audio
-            video_has_audio(VIDEOS / video_name, codec)
-        except ValueError as exc:
-            return jsonify(error=str(exc)), 400
     camera_name = mic = ""
     delay = 0
     separate_audio = False
@@ -791,11 +889,13 @@ def api_start():
             delay = int(d.get("delay", 0))
         except (TypeError, ValueError):
             return jsonify(error="audio delay must be a number"), 400
-        if not -500 <= delay <= 500:
-            return jsonify(error="audio delay: -500 to 500 ms"), 400
+        if not -3000 <= delay <= 3000:
+            return jsonify(error="audio delay: -3000 to 3000 ms"), 400
         table = load_config().get("audio_delays")
         write_config(audio=choice, audio_delay=delay,
                      audio_delays={**(table if isinstance(table, dict) else {}), f"{chosen['name']}|{choice}": delay})
+    if source == "obs" and not obs.connected:
+        return jsonify(error="OBS is not connected. Press Start Streaming in OBS first."), 409
     camera.stop_previews()                  # a preview holds the camera; the transmission needs it
     if source == "camera":
         time.sleep(0.5)                     # let DirectShow release it
@@ -812,24 +912,28 @@ def api_start():
         if not conn["connected"]:
             return jsonify(error="board not connected: run the connection check first"), 409
         port = conn["port"]
-        tx.update(state="starting", error="", buffer="", packets="", stopping=False)
+        tx.update(state="starting", error="", buffer="", packets="", stopping=False,
+                  stream="", buf_lo=None, pad=0.0, pad_bad=0, underruns=0, pk=None, end=None, lag=(0.0, 0.0), under_seen=0)
+        tx["hist"].clear(); tx["events"].clear(); tx["flags"].clear()
         tx["log"].clear()
-        tx["settings"] = {"source": source, "picture": {"picture": name, "clock": "SBB clock", "camera": camera_name, "video": video_name}[source],
+        tx["settings"] = {"source": source, "picture": {"picture": name, "clock": "SBB clock", "camera": camera_name, "obs": "OBS"}[source],
                           "sr": sr, "fec": fec, "level": level, "freq": freq, "codec": codec}
     try:
         setup = get_setup()
+        obs_input = obs.allocate_tx_input() if source == "obs" else ""   # the relay forwards to this transmission from now on
         cmd = [*paths.worker_cmd("stream_tx"), "--source", source, "--codec", codec,
                "--picture", str(PICTURES / name) if source == "picture" else "",
-               "--video", str(VIDEOS / video_name) if source == "video" else "",
                "--camera", camera_name, "--mic", mic, "--delay", str(delay), *(["--separate-audio"] if separate_audio else []), *([] if setup["marquee"] else ["--no-marquee"]),
                *([] if setup["banner"] else ["--no-banner"]), *(["--local-time"] if setup["local_time"] else []),
                "--port", port, "--freq", freq, "--baud", str(sr), "--fec", fec, "--amp", str(level),
-               "--seconds", str(MAX_SECONDS), "--callsign", setup["callsign"], "--locator", setup["locator"],
+               *(["--obs-input", obs_input] if obs_input else []), "--seconds", str(MAX_SECONDS), "--callsign", setup["callsign"], "--locator", setup["locator"],
                "--ahead", str(setup["clock_ahead"])]
         flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
+        debug.log("TX", f"start: {source} {codec} {freq} MHz {sr // 1000} kS/s FEC {fec} level {level} on {port}" + (" (Local mode)" if receivers.is_local() else ""))
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                 encoding="utf-8", errors="replace", creationflags=flags)
     except Exception as e:
+        obs.forward_to(None)
         with lock:
             tx.update(state="error", error=str(e))
         return jsonify(error=str(e)), 500
@@ -959,6 +1063,8 @@ def _serve(instance):
     if not os.environ.get("C3CAST_NO_AUTOQUIT"):
         threading.Thread(target=watch_pages, daemon=True).start()
     print(WELCOME.format(name=version.APP_NAME, version=version.__version__, url=url), flush=True)
+    debug.log("APP", f"{version.APP_NAME} {version.__version__} on {url}; debug output on")
+    threading.Thread(target=tuner_assignment.slots, daemon=True).start()     # search now, so the page need not wait
     if not os.environ.get("C3CAST_NO_BROWSER"):
         import webbrowser
         threading.Timer(1.2, webbrowser.open, [url]).start()

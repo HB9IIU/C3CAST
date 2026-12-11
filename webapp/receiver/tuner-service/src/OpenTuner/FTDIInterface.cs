@@ -740,7 +740,11 @@ namespace opentuner
                     // QOCAST pins each web player to one tuner (QOCAST_TUNER_SERIAL = the serial without its
                     // A / B port letter): any other tuner is left alone, so two players never share one.
                     string pinnedSerial = Environment.GetEnvironmentVariable("QOCAST_TUNER_SERIAL");
-                    if (!string.IsNullOrEmpty(pinnedSerial) && !SerialNumber.StartsWith(pinnedSerial))
+                    // A MiniTiouner Pro 2 is two FTDI pairs: "Pro_TS2" (i2c + first stream) and "Pro_TS1" (second stream).
+                    // QOCAST pins the TS2 serial; the TS1 pair belongs to the same box and is not skipped (channel 2).
+                    ftdi_device.GetDescription(out string pinDescription);
+                    bool proTs1 = pinDescription != null && pinDescription.Contains("MiniTiouner_Pro_TS1");
+                    if (!string.IsNullOrEmpty(pinnedSerial) && !SerialNumber.StartsWith(pinnedSerial) && !proTs1)
                     {
                         Log.Information(c.ToString() + ": serial " + SerialNumber + " is not the pinned tuner " + pinnedSerial + ", skipping");
                         ftdi_device.Close();

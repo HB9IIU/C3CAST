@@ -110,15 +110,7 @@ more distortion), and is unreliable below about 15.
 The plot shows the firmware's whole range (1 to 480), which the measurements covered. The instrument and its settings were not recorded, so treat the numbers as indicative. The full table is in
 [docs/BUILD_AND_TEST_NOTES.md](docs/BUILD_AND_TEST_NOTES.md).
 
-## Video files and experimental H.266 / VVC
-
-**Video:** put MP4, MKV, MOV, AVI, WebM, TS or M4V files in the `videos` folder next to C3CAST.exe (from source: `webapp/videos`),
-choose **Video** and press Reload. The selected file loops until Stop, with its soundtrack, or silence if it has none.
-Two sample films are included: an excerpt of *Big Buck Bunny* and the *Sintel* trailer, (c) Blender Foundation, CC BY 3.0
-(see `videos/CREDITS.txt`). The muted browser preview depends on the browser's codec support; transmission uses ffmpeg's decoders.
-Almost any video works. **Best:** MP4 with H.264 or H.265 and AAC sound, 16:9, 1280x720 or smaller, 25 or 30 frames per second.
-C3CAST describes the chosen file under its name, warns when it is too large for your PC to decode live (bigger than 1080p, or above
-30 fps), and the **i** button shows how to prepare a file with the ffmpeg that comes in the package.
+## Experimental H.266 / VVC
 
 <p align="center"><a href="https://www.hhi.fraunhofer.de/en/departments/vca/technologies-and-solutions/h266-vvc.html"><img src="webapp/static/vvc-logo.jpg" width="160" alt="VVC logo"></a><br>
 <sub>VVC logo (c) Fraunhofer HHI, shown only to identify the video format. No endorsement by Fraunhofer is implied.
@@ -133,11 +125,7 @@ and frame rate follow the existing profiles; a first [benchmark on an i5-11600K]
 higher-resolution H.266 profiles too slow. Audio stays AAC-LC, and the transport stream and radio settings stay the same.
 It has been tested only briefly on air by HB9IIU; more testing by other users is welcome.
 
-To watch H.266, VLC 3 and QOCAST's normal Player are not enough. The package includes the **HB9IIU Experimental H.266 Player**
-(folder `H266-Player`, start it with the **Player** button at the top of the page or by double-clicking its exe). It receives with a
-MiniTiouner or a USB PicoTuner, shows the live QO-100 spectrum, and decodes H.265, H.264 and H.266 with its own ffplay. It is
-optional: delete the folder and the button disappears, and Open Tuner or any other receiver keeps working as before. A recent ffplay
-with VVC decoding (ffmpeg 7.1 or newer) also works, and you should always check your receiving chain.
+C3CAST’s integrated receivers support H.264, H.265, H.266 and AV1. The receiving station must support the selected format.
 Developer tests are in [docs/H266_TESTING.md](docs/H266_TESTING.md).
 
 ## Bench test
@@ -179,7 +167,6 @@ The full history is in the [changelog](docs/CHANGELOG.md).
 ## Credits and licence
 
 - **ESP32-DATV firmware: Kacper SP8ESA** (<https://github.com/SP8ESA/ESP32-DATV>). All the clever part is his work.
-- **HB9IIU Experimental H.266 Player** (folder `H266-Player`): GPL v3, contains code from Open Tuner by ZR6TG and contributors. Its source is in `H266-Player/source` and at <https://github.com/HB9IIU/HB9IIU-Experimental-H266-Player>.
 - **BATC**: the live QO-100 wideband spectrum feed (`eshail.batc.org.uk`), shown read-only. It needs an internet connection.
 
 **Licence: PolyForm Noncommercial 1.0.0, the same as the firmware** (see [LICENSE](LICENSE) and the firmware's [LICENSE.upstream](LICENSE.upstream)). Free for noncommercial use, which the licence

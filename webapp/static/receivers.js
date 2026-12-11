@@ -8,6 +8,7 @@
   const eyes = new Map(panels.map(panel => [panel, new MagicEye(panel.querySelector('.rx-eye-display'), 76)]));
   let activeReceiver = 1;
   let closing = false;
+  let noSecond = false;
   let popup = null;
   function closePopup() {
     if (!popup) return;
@@ -120,6 +121,22 @@
     panel.querySelector('.rx-popup-close').onclick = closePopup;
     panel.querySelector('.rx-full').onclick = () => panel.requestFullscreen().catch(() => {});
   }
+  // Satellite | Local changed: the server has stopped the receivers; forget the old pictures, the poll starts them again.
+  window.c3RestartReceivers = () => {
+    requested.clear(); available.clear(); pending.clear(); lastSignals.clear();
+    for (const panel of panels) {
+      const number = Number(panel.dataset.receiver);
+      const placeholder = document.createElement('div');
+      placeholder.className = 'rx-placeholder';
+      placeholder.textContent = 'Starting receiver…';
+      panel.querySelector('.rx-picture').replaceChildren(placeholder);
+      for (const field of panel.querySelectorAll('[data-rx-field]')) field.textContent = '—';
+      const badge = panel.querySelector('.rx-lock');
+      badge.textContent = 'IDLE'; badge.classList.remove('locked');
+      eyes.get(panel).update(null, false);
+      window.c3ReceiverState?.(number, null);
+    }
+  };
   window.c3MonitorTransmit = signal => {
     const panel = panels[0];
     if (!available.has(1) && !panel.querySelector('iframe')) return false;
@@ -182,6 +199,14 @@
       const data = await response.json();
       for (const rx of data.receivers) {
         const panel = panels[rx.number - 1];
+        // Only one tuner found: only receiver 1 is shown, at full width, with no button to bring receiver 2 back.
+        if (rx.number === 2 && !rx.connected) {
+          noSecond = true;
+          hideRx2(true);
+          restoreSecond.classList.add('d-none');
+          continue;
+        }
+        if (rx.number === 2 && noSecond) { noSecond = false; hideRx2(false); }
         if (rx.available) available.add(rx.number); else available.delete(rx.number);
         if (rx.number === 2) {
           const absent = !rx.available && rx.state !== 'running' && !rx.error && !panel.querySelector('iframe');

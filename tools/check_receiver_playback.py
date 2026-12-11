@@ -35,7 +35,8 @@ def main():
     output.mkdir(exist_ok=True)
     tx_ff = ROOT / 'tools/ffmpeg/bin/ffmpeg.exe'
     rx_ff = tx_ff                                  # one ffmpeg for transmitting and receiving
-    encoders = [('h264', rx_ff, 'libx264'), ('h265', tx_ff, 'libx265'), ('h266', tx_ff, 'libvvenc')]
+    av1_ff = ROOT / 'tools/ffmpeg-av1/ffmpeg.exe'
+    encoders = [('h264', rx_ff, 'libx264'), ('h265', tx_ff, 'libx265'), ('h266', tx_ff, 'libvvenc'), ('av1', av1_ff, 'libsvtav1')]
     # A known pattern and tone exercise video AND audio through the complete receive pipeline.
     for name, exe, encoder in encoders:
         command = [str(exe), '-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i',
@@ -45,6 +46,8 @@ def main():
             command += ['-pix_fmt', 'yuv420p10le', '-preset', 'faster']
         elif name == 'h265':
             command += ['-preset', 'ultrafast']
+        elif name == 'av1':
+            command += ['-preset', '11']
         command += [str(output / f'rx-{name}.ts')]
         subprocess.run(command, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=90)
     portable = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None
@@ -99,7 +102,7 @@ def main():
                     prefix = [str(portable), '--worker', 'receiver'] if portable else [
                         sys.executable, '-u', str(ROOT / 'webapp/receiver/webplayer.py')]
                     process = subprocess.Popen(prefix + [
-                        '--port', str(worker_port), '--ffmpeg', str(rx_ff), '--input-ts', str(output / f'rx-{name}.ts'),
+                        '--port', str(worker_port), '--ffmpeg', str(rx_ff), '--ffmpeg-av1', str(av1_ff), '--input-ts', str(output / f'rx-{name}.ts'),
                         '--no-browser', '--no-autotune', '--watch-stdin', '--settings', str(Path(temp) / f'{name}-{n}.json'),
                         '--logs', str(Path(temp) / f'{name}-{n}')], stdin=subprocess.PIPE, stdout=worker_log, stderr=worker_log,
                         creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
@@ -127,7 +130,7 @@ def main():
                     page.evaluate("window.c3TuneReceiver({centerMhz:10491.5,sr:1500})")
                     frame.locator('#video').evaluate("v => new Promise((resolve,reject) => {const timer=setTimeout(()=>reject(new Error('No picture')),25000);const check=()=>{if(v.videoWidth>0&&v.currentTime>.3){clearTimeout(timer);resolve()}else setTimeout(check,100)};check()})")
                     print(name, 'RX', n, frame.locator('#video').evaluate('v=>({width:v.videoWidth,height:v.videoHeight,time:v.currentTime})'), flush=True)
-                codec = {'h264': 'H.264', 'h265': 'H.265', 'h266': 'H.266'}[name]
+                    codec = {'h264': 'H.264', 'h265': 'H.265', 'h266': 'H.266', 'av1': 'AV1'}[name]
                 page.wait_for_function('(codec)=>window.rxReports.some(r=>r.info?.video===codec)', arg=codec)
                 assert page.frame_locator('[data-receiver="2"] iframe').locator('#video').evaluate('v=>v.muted')
                 if name == 'h264':

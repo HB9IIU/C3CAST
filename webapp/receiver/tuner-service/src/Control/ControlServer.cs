@@ -351,14 +351,13 @@ namespace QocastPlayer.Control
             if (!_receiver.SecondChannel)
                 return null;
             TuneRequest request = _receiver.LastRequest2;
-            opentuner.TunerStatus status = _receiver.LastStatus;
             bool locked = _receiver.Tuner2Locked;
             return new
             {
                 locked,
                 requested_frequency_khz = request?.RfKhz,
                 requested_symbol_rate_ksps = (long?)request?.SymbolRateKsps,
-                mer_db = locked && status != null ? (double?)(Convert.ToDouble(status.T2P1_mer) / 10) : null
+                mer_db = locked ? _receiver.Tuner2Mer : null
             };
         }
 

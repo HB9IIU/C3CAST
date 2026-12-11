@@ -43,20 +43,25 @@ class UdpSource:
     def __init__(self, port, first_timeout=30.0, silence=3.0):
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.bind(('127.0.0.1', port))
-        self.sock.settimeout(first_timeout)
-        self.silence, self.received = silence, False
+        self.sock.settimeout(0.2)
+        self.first_timeout, self.silence, self.received = first_timeout, silence, False
+        self.closed = threading.Event()
 
     def read1(self, size):
-        try:
-            data = self.sock.recv(max(size, 65536))
-        except (socket.timeout, OSError):
-            return b''
-        if not self.received:
+        deadline = time.monotonic() + (self.silence if self.received else self.first_timeout)
+        while not self.closed.is_set() and time.monotonic() < deadline:
+            try:
+                data = self.sock.recv(max(size, 65536))
+            except socket.timeout:
+                continue
+            except OSError:
+                return b''
             self.received = True
-            self.sock.settimeout(self.silence)
-        return data
+            return data
+        return b''
 
     def close(self):
+        self.closed.set()
         self.sock.close()
 
 
@@ -169,7 +174,7 @@ class QocastBackend:
         self.service_exe = Path(service_exe) if service_exe else None
         self.api_port, self.ts_port = api_port, ts_port
         self.lnb_lo, self.lnb_correction, self.lnb_power = lnb_lo, lnb_correction, lnb_power
-        self.rf_input = 'A' if kind == 'picotuner' else rf_input      # a PicoTuner has no input to choose
+        self.rf_input = 'A' if kind in ('picotuner', 'picotuner_eth') else rf_input
         self.config_dir = config_dir
         self.service = None
 
@@ -286,7 +291,7 @@ class QocastBackend:
         current station by itself; otherwise it is used the next time the service starts."""
         if self.channel == 2:
             return                                            # shared with the first tuner: set there
-        if self.id == 'picotuner':
+        if self.id in ('picotuner', 'picotuner_eth'):
             rf_input = 'A'
         changed = (lnb_power, rf_input) != (self.lnb_power, self.rf_input)
         self.lnb_power, self.rf_input = lnb_power, rf_input

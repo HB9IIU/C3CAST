@@ -28,11 +28,13 @@ data = [("webapp/templates", "templates"), ("webapp/static", "static"), ("webapp
         ("host/dvbs2_ldpc.json", "."), ("host/cal.json", ".")]
 hidden = ["runner", "stream_tx", "clock_card", "camera", "qo100_enc", "flasher", "paths", "version",
           "receivers", "tuner_assignment", "webplayer", "tuners", "rx_status", "ts_info", "usb_devices",
-          "window_session", "single_instance", "cpu_load", "tuner_access",
+          "window_session", "single_instance", "cpu_load", "tuner_access", "av1_ts", "pico_network",
           "tx_dvbs", "tx_media", "dvbs", "dvbs2", "esp_link", "serial.tools.list_ports_windows"]
 
 if not (ROOT / "webapp" / "firmware" / "manifest.json").is_file():
     sys.exit("run tools/export_firmware.py first")
+if not (ROOT / "tools" / "ffmpeg-av1" / "source" / "SOURCE-MANIFEST.json").is_file():
+    sys.exit("AV1 receiver FFmpeg matching source and licence audit is incomplete; see docs/RECEIVERS.md")
 # Never remove a previously tested portable folder or its user settings.
 # Keep it next to the new build as an automatic backup.
 if OUT.exists():
@@ -81,15 +83,8 @@ shutil.copy2(ff / "buildconf.txt", lic / "buildconf.txt")
 shutil.copy2(ROOT / "docs" / "FFMPEG-THIRD-PARTY-LICENSES.txt", lic / "THIRD-PARTY-LICENSES.txt")
 shutil.copy2(ROOT / "docs" / "FFMPEG-NOTICE.txt", OUT / "tools" / "ffmpeg" / "README.txt")
 shutil.copytree(ff / "source", OUT / "tools" / "ffmpeg" / "source")      # the GPL source travels inside the package
-if (ROOT / "tools" / "h266-player").is_dir():                      # the optional H.266 Player: its own folder, its own licences and source
-    # never the player's own logs or settings: it writes them next to its exe while it runs (they hold the tuner's serial number)
-    shutil.copytree(ROOT / "tools" / "h266-player", OUT / "H266-Player", ignore=shutil.ignore_patterns("*.log", "player2.json"))
+shutil.copytree(ROOT / "tools" / "ffmpeg-av1", OUT / "tools" / "ffmpeg-av1")
 (OUT / "pictures").mkdir()
-(OUT / "videos").mkdir()
-shutil.copy2(ROOT / "docs" / "VIDEO-CREDITS.txt", OUT / "videos" / "CREDITS.txt")
-SAMPLE_FILMS = ("Bunny.mp4", "sintel_trailer.mp4")        # only these ship: anything else in webapp/videos is the developer's own test material
-for clip in SAMPLE_FILMS:
-    shutil.copy2(ROOT / "webapp" / "videos" / clip, OUT / "videos" / clip)
 # Explicit release artwork only: never bundle private test pictures.
 SAMPLE_PICTURES = ("C3CAST_ ESP32-C3 DATV for QO-100.png", "C3SCOPE-closing.png", "C3SCOPE-promo.png", "SP8ESA.png", "real.png", "tescard.png")
 for picture in SAMPLE_PICTURES:
@@ -101,16 +96,14 @@ shutil.copy2(ROOT / "LICENSE.upstream", OUT / "LICENSE-firmware-SP8ESA.txt")
 (OUT / "README-PORTABLE.txt").write_text(
     f"C3CAST {version.__version__} by HB9IIU: the 5 EUR DATV modulator. Plug, flash, play.\r\n"
     "\r\n"
-    "Sources and licences of everything in this package: _internal/receiver/source/SOURCES.txt, tools/ffmpeg/README.txt and H266-Player/source.\r\n"
+    "Sources and licences of everything in this package: _internal/receiver/source/SOURCES.txt, tools/ffmpeg/README.txt .\r\n"
     "1. Double-click C3CAST.exe. A window opens (close it to quit) and your browser opens the page.\r\n"
     "2. Plug the Seeed XIAO ESP32-C3 into USB. If the page does not say 'board connected', press Flash.\r\n"
-    "3. Pick a picture, clock, USB camera or video, choose frequency, symbol rate and FEC, check the Level, then press Start.\r\n"
+    "3. Pick a picture, clock or USB camera, choose frequency, symbol rate and FEC, check the Level, then press Start.\r\n"
     "\r\n"
     "Your own pictures go in the 'pictures' folder (PNG or JPG, 16:9, 1280x720 is ideal).\r\n"
     "Your settings are saved in config.json next to C3CAST.exe.\r\n"
     "A screenshot of the 1.0.0 interface is included as screenshot.png.\r\n"
-    "H266-Player is an optional receiver for H.265 and H.266 (its own program and licence): start it with the Player button in the page.\r\n"
-    "Delete that folder if you do not need it; the button then disappears.\r\n"
     "Two integrated receiver panels are below the transmit controls. Connect a MiniTiouner, PicoTuner or RTL-SDR.\r\n"
     "Select a receiver pill, then click a signal in the spectrum to receive it. Settings controls the LNB/input or RTL gain.\r\n"
     "Receiver settings/logs live in receivers/. The receivers use the same ffmpeg as the transmitter (tools/ffmpeg).\r\n"

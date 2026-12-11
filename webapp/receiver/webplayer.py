@@ -16,6 +16,7 @@ import threading
 import webbrowser
 from urllib.parse import parse_qs, urlparse
 
+import av1_ts
 import usb_devices
 from rx_status import ReceiverStatus
 from ts_info import TsInfo
@@ -24,10 +25,10 @@ from tuners import QocastBackend, ReplayBackend, RtlSdrBackend
 ROOT = Path(__file__).resolve().parent
 
 
-def ffmpeg_command(executable):
+def ffmpeg_command(executable, container='mpegts'):
     """FFmpeg: the received transport stream in, H.264 / AAC fragmented MP4 for the browser out."""
     return [str(executable), '-hide_banner', '-loglevel', 'info', '-fflags', '+genpts+discardcorrupt',
-            '-probesize', '1000000', '-analyzeduration', '1000000', '-f', 'mpegts', '-i', 'pipe:0',
+            '-probesize', '1000000', '-analyzeduration', '1000000', '-f', container, '-i', 'pipe:0',
             '-map', '0:v:0', '-map', '0:a:0?', '-vf', 'scale=1280:720:force_original_aspect_ratio=decrease:force_divisible_by=2,fps=25',
             '-c:v', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency', '-profile:v', 'baseline',
             '-level:v', '3.1', '-pix_fmt', 'yuv420p', '-crf', '23', '-g', '25', '-keyint_min', '25', '-sc_threshold', '0',
@@ -42,8 +43,9 @@ STATIC = {'/': ('web/webplayer.html', 'text/html; charset=utf-8'),
           '/constellation.js': ('web/constellation.js', 'text/javascript'),
           '/mse-init.js': ('web/mse-init.js', 'text/javascript'),
           '/magic-eye.js': ('web/magic-eye.js', 'text/javascript')}
-LABELS = {'rtlsdr': 'RTL-SDR', 'minitiouner': 'MiniTiouner', 'picotuner': 'PicoTuner', 'replay': 'Recorded stream (test)'}
+LABELS = {'rtlsdr': 'RTL-SDR', 'minitiouner': 'MiniTiouner', 'picotuner': 'PicoTuner', 'picotuner_eth': 'PicoTuner Ethernet', 'replay': 'Recorded stream (test)'}
 LNB_POWER = ('off', 'vertical', 'horizontal')       # the voltage the receiver puts on the coax: none, 13 V, 18 V
+QO100_OFFSET_MHZ = 8089.5
 RF_INPUTS = ('A', 'B')
 
 
@@ -53,9 +55,10 @@ def main():
     parser.add_argument('--lnb-lo', type=float, default=9750.0, help='LNB oscillator in MHz (default: 9750)')
     parser.add_argument('--lnb-correction', type=float, default=0.0, help='LNB error in MHz, added to the IF (e.g. 0.05 if the LNB runs 50 kHz high)')
     parser.add_argument('--gain', type=float, help='RTL-SDR RF gain in dB (default: the last choice on the page, else 40.2)')
-    parser.add_argument('--tuner', choices=('rtlsdr', 'minitiouner', 'picotuner'), help='Use this receiver whatever is detected (testing)')
+    parser.add_argument('--tuner', choices=('rtlsdr', 'minitiouner', 'picotuner', 'picotuner_eth'), help='Use this receiver whatever is detected (testing)')
     parser.add_argument('--label', help='What the page says this receiver is (QOCAST assigns it), e.g. "MiniTiouner DA582LER"')
     parser.add_argument('--ffmpeg', type=Path, required=True, help="QOCAST's FFmpeg")
+    parser.add_argument('--ffmpeg-av1', type=Path, help='FFmpeg with a software AV1 decoder')
     parser.add_argument('--service-exe', type=Path, default=ROOT / 'tuner-service/bin/tuner-service.exe', help='The bundled tuner service, for MiniTiouner / PicoTuner')
     parser.add_argument('--service-port', type=int, default=8090, help="The tuner service's local control port")
     parser.add_argument('--ts-port', type=int, default=5001, help="Loopback UDP port where the tuner service sends the stream")
@@ -66,6 +69,7 @@ def main():
     parser.add_argument('--logs', type=Path, default=ROOT / 'logs', help='Where the logs and the tuner service config go (a second copy needs its own)')
     parser.add_argument('--settings', type=Path, default=SETTINGS, help='Where the chosen receiver is remembered')
     parser.add_argument('--no-browser', action='store_true', help='Do not open the browser automatically')
+    parser.add_argument('--local', action='store_true', help='Local mode: listen to our own uplink, LNB power off, no beacon')
     parser.add_argument('--channel', type=int, choices=(1, 2), default=1, help="2: the PicoTuner's second tuner, through the first player's tuner service (--service-port)")
     parser.add_argument('--no-autotune', action='store_true', help='Do not tune the QO-100 beacon by itself when the page opens')
     parser.add_argument('--watch-stdin', action='store_true', help='Shut down when the owning C3CAST process closes its pipe')
@@ -83,10 +87,13 @@ def main():
     return serve(args, bin_dir, env)
 
 
-def relay(source, sink, info):
+def relay(source, sink, info, converter=None, initial=()):
     """Pass the transport stream on to the encoder, reading its station and stream tables on the way."""
     reading = True
     try:
+        for block in initial:
+            sink.write(block)
+        sink.flush()
         while True:
             block = source.read1(65536)
             if not block:
@@ -97,8 +104,13 @@ def relay(source, sink, info):
                 except Exception as error:      # never let the display of names stop the video
                     reading = False
                     print('Stream information stopped:', error, flush=True)
-            sink.write(block)
-            sink.flush()
+            chunks = converter.push(block) if converter else [block]
+            if converter and converter.width:
+                info.set_video('AV1', (converter.width, converter.height))
+            for chunk in chunks:
+                sink.write(chunk)
+            if chunks:
+                sink.flush()
     except (OSError, ValueError):
         pass                                    # the encoder or the receiver ended: the session is closing
     finally:
@@ -106,6 +118,27 @@ def relay(source, sink, info):
             sink.close()
         except OSError:
             pass
+
+
+def identify_stream(source, info):
+    """Hold the first TS blocks until AV1 is identified; preserve all bytes for ordinary streams."""
+    converter = av1_ts.Av1Converter()
+    held, chunks, size = [], [], 0
+    while converter.decision is None and size < 2_000_000:
+        block = source.read1(65536)
+        if not block:
+            break
+        held.append(block)
+        size += len(block)
+        try:
+            info.feed_stream(block)
+            chunks.extend(converter.push(block))
+        except Exception as error:
+            print('AV1 detection failed; passing transport stream through:', error, flush=True)
+            return 'mpegts', held, None
+    if converter.decision == 'av1':
+        return 'matroska', chunks, converter
+    return 'mpegts', held, None
 
 
 def load_settings(path):
@@ -138,10 +171,14 @@ def serve(args, bin_dir, env):
     saved_power, saved_input = settings.get('lnb_power'), settings.get('rf_input')
     lnb_power = args.lnb_power or (saved_power if saved_power in LNB_POWER else 'off')
     rf_input = args.rf_input or (saved_input if saved_input in RF_INPUTS else 'A')
+    if args.local:
+        # An "LNB" of 8089.5 MHz (downlink minus uplink) puts the tuner on our 2.4 GHz uplink. No voltage on the
+        # antenna input; the saved LNB choice is left as it is for Satellite mode.
+        args.lnb_lo, args.lnb_correction, args.no_autotune, lnb_power = QO100_OFFSET_MHZ, 0.0, True, 'off'
     saved_gain = settings.get('gain')
     gain = args.gain if args.gain is not None else (saved_gain if isinstance(saved_gain, (int, float)) and 0 <= saved_gain <= 50 else 40.2)
     backends = {'rtlsdr': RtlSdrBackend(bin_dir, args.lnb_lo, args.lnb_correction, gain)}
-    for kind in ('minitiouner', 'picotuner'):
+    for kind in ('minitiouner', 'picotuner', 'picotuner_eth'):
         backends[kind] = QocastBackend(kind, args.service_exe, args.service_port, args.ts_port, args.lnb_lo,
                                        args.lnb_correction, lnb_power, rf_input, logs, args.channel, args.ts_port2, args.primary_port)
     if args.input_ts:
@@ -168,6 +205,8 @@ def serve(args, bin_dir, env):
 
     client = [None]                   # the browser connection of the running stream, to cut it on stop
     client_id = ['']                  # only the document that opened a stream may stop it on pagehide
+    session_cancel = [None]
+    session_closers = [None]
 
     def cleanup(processes):
         # Only rtl_iq is stopped by closing its input (that makes it release the USB stick). Any other input
@@ -200,11 +239,20 @@ def serve(args, bin_dir, env):
                 return
             connection = client[0]
             remaining = list(active)
+            cancel = session_cancel[0]
+            closers = list(session_closers[0] or ())
+            if cancel:
+                cancel.set()
         try:
             if connection:
                 connection.shutdown(socket.SHUT_RDWR)    # a write to a browser that stopped reading would block forever
         except OSError:
             pass
+        for close in closers:
+            try:
+                close()
+            except Exception:
+                pass
         cleanup(remaining)
         if viewer.acquire(timeout=5):     # let the stream handler finish before the next tune
             viewer.release()
@@ -275,7 +323,7 @@ def serve(args, bin_dir, env):
                 return self.reply(200, json.dumps({'gain': applied}).encode(), 'application/json')
             if self.path == '/input':            # LNB voltage and RF input of a MiniTiouner / PicoTuner
                 _, choice = devices()
-                if choice not in ('minitiouner', 'picotuner'):
+                if choice not in ('minitiouner', 'picotuner', 'picotuner_eth'):
                     return self.reply(400, b'This receiver has no LNB power or input setting.')
                 try:
                     length = int(self.headers.get('Content-Length', '0'))
@@ -288,10 +336,14 @@ def serve(args, bin_dir, env):
                     return self.reply(400, b'Expected {"lnb_power": ..., "rf_input": ...}')
                 if power not in LNB_POWER or rf not in RF_INPUTS:
                     return self.reply(400, b'lnb_power is off, vertical or horizontal; rf_input is A or B.')
-                settings['lnb_power'], settings['rf_input'] = power, rf
+                if args.local and power != 'off':
+                    return self.reply(400, b'LNB power stays off in Local mode.')
+                if not args.local:
+                    settings['lnb_power'] = power
+                settings['rf_input'] = rf
                 save_settings()
                 print('LNB power: %s, input %s' % (power, rf), flush=True)
-                for kind in ('minitiouner', 'picotuner'):
+                for kind in ('minitiouner', 'picotuner', 'picotuner_eth'):
                     try:
                         backends[kind].set_input(power, rf)      # a running service retunes by itself
                     except ValueError as error:
@@ -308,7 +360,7 @@ def serve(args, bin_dir, env):
             if url.path == '/devices':
                 entries, choice = devices()
                 backend = backends.get(choice)
-                hardware = choice in ('minitiouner', 'picotuner')
+                hardware = choice in ('minitiouner', 'picotuner', 'picotuner_eth')
                 return self.reply(200, json.dumps({
                     'devices': entries, 'selected': choice,
                     'max_symbol_rate': backend.max_symbol_rate if backend else None,
@@ -339,8 +391,11 @@ def serve(args, bin_dir, env):
             if not viewer.acquire(timeout=1):
                 return self.reply(409, b'Another session is still stopping; try again.')
             processes, files, pumps = [], [], []
-            client[0] = self.connection
-            client_id[0] = str(query.get('client', [''])[0])[:128]
+            cancel = threading.Event()
+            with guard:
+                client[0] = self.connection
+                client_id[0] = str(query.get('client', [''])[0])[:128]
+                session_cancel[0] = cancel
             session_id[0] += 1
             status.reset()
             info = stream_info[0] = TsInfo()
@@ -357,11 +412,21 @@ def serve(args, bin_dir, env):
                     active.append(process)
                 return process
             ctx = SimpleNamespace(start=start, files=files, pumps=pumps, status=status, on_close=[])
+            with guard:
+                session_closers[0] = ctx.on_close
             started = False
             try:
                 source = backend.open(ctx, downlink, symbol_rate)
-                encoder = start(ffmpeg_command(args.ffmpeg), 'mse', stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-                pumps.append(threading.Thread(target=relay, args=(source, encoder.stdin, info), daemon=True))
+                if cancel.is_set():
+                    raise RuntimeError('Session stopped')
+                container, initial, converter = identify_stream(source, info)
+                if cancel.is_set():
+                    raise RuntimeError('Session stopped')
+                decoder = args.ffmpeg_av1 if container == 'matroska' else args.ffmpeg
+                if not decoder or not decoder.is_file():
+                    raise ValueError('AV1 decoder missing: install tools/ffmpeg-av1/ffmpeg.exe')
+                encoder = start(ffmpeg_command(decoder, container), 'mse', stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+                pumps.append(threading.Thread(target=relay, args=(source, encoder.stdin, info, converter, initial), daemon=True))
                 pumps[-1].start()
                 status.set_running(True)
                 self.send_response(200)
@@ -400,8 +465,11 @@ def serve(args, bin_dir, env):
                         active.remove(process)
                 for file in files:
                     file.close()
-                client[0] = None
-                client_id[0] = ''
+                with guard:
+                    client[0] = None
+                    client_id[0] = ''
+                    session_cancel[0] = None
+                    session_closers[0] = None
                 viewer.release()
 
         def log_request(self, code='-', size='-'):

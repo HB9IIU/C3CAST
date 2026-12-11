@@ -16,10 +16,11 @@ C3CAST adaptations: worker dispatch, parent-pipe shutdown, dynamic ports includi
 PicoTuner channel 2, per-receiver sound preferences, and RX 2 muted at page load.
 The tuner service binary was rebuilt from the accompanying modified C# sources.
 
-There is no separate receive ffmpeg: the receivers use C3CAST's own tools/ffmpeg (GPL, with libx264
-for the browser pictures, built from the sources in tools/ffmpeg/source). Earlier drafts used a ready-made
-third-party build; it was removed because its corresponding source could not be supplied. The initial QOCAST
-FFmpeg binary had been discarded before that: it enabled nonfree/FDK.
+The current receiver update adds `av1_ts.py`, a GPL-3.0-or-later port by QOCAST of DH1RK's
+OpenTuner AV1 converter. H.264/H.265/H.266 use C3CAST's own `tools/ffmpeg`. AV1 uses the
+development QOCAST FFmpeg in `tools/ffmpeg-av1`; its matching source, build instructions and
+licence notices have not yet been audited for distribution. Portable packaging is blocked until
+that audit is completed. QOCAST's older nonfree/FDK build is not the binary used here.
 
 The corresponding sources of the receiver files are in source/ (map: source/SOURCES.txt).
 The DATVision executables are byte-for-byte those of DATVision 1.0.0, whose source is source/DATVision-1.0.0-source.zip.

@@ -2,7 +2,7 @@
 
 The table reading follows DATVision's ui/pi_player/ts_info.py (single-packet sections; DATV tables normally
 fit in one packet). Added here: aligning an arbitrary byte stream to TS packets, and the picture size read
-from the video's own parameter set (H.264 / H.265 SPS, MPEG-2 sequence header), because the browser only
+from the video's own parameter set (H.264 / H.265 / H.266 SPS, MPEG-2 sequence header), because the browser only
 sees the re-encoded picture.
 """
 import threading
@@ -127,6 +127,38 @@ def h265_size(rbsp):
     return width, height
 
 
+def h266_size(rbsp):
+    r = Bits(rbsp)
+    r.skip(4); r.skip(4)                         # sps id, vps id
+    sub_layers = r.u(3)                          # sps_max_sublayers_minus1
+    chroma = r.u(2)
+    r.skip(2)                                    # CTU size
+    if r.u(1):                                   # profile_tier_level (with its general constraints)
+        r.skip(8)                                # profile, tier
+        r.skip(8 + 2)                            # level, frame-only and multilayer flags
+        if r.u(1):                               # general constraints info present
+            r.skip(71)
+            r.skip(r.u(8))                       # further flags
+        while r.at & 7:
+            r.skip(1)                            # alignment
+        present = [r.u(1) for _ in range(sub_layers)]
+        while r.at & 7:
+            r.skip(1)
+        r.skip(8 * sum(present))                 # sub-layer levels
+        r.skip(32 * r.u(8))                      # sub-profiles
+    r.skip(1)                                    # GDR
+    if r.u(1):                                   # reference picture resampling
+        r.skip(1)
+    width, height = r.ue(), r.ue()
+    if r.u(1):                                   # conformance window (in chroma units)
+        left, right, top, bottom = r.ue(), r.ue(), r.ue(), r.ue()
+        unit_x = 2 if chroma in (1, 2) else 1
+        unit_y = 2 if chroma == 1 else 1
+        width -= unit_x * (left + right)
+        height -= unit_y * (top + bottom)
+    return width, height
+
+
 def picture_size(kind, data):
     """(width, height) from the first parameter set in data, None if there is none (yet)."""
     for i in range(len(data) - 4):
@@ -137,6 +169,8 @@ def picture_size(kind, data):
                 return h264_size(unescape(data[i + 4:]))
             if kind == 0x24 and data[i + 3] >> 1 & 0x3F == 33:
                 return h265_size(unescape(data[i + 5:]))
+            if kind == 0x33 and data[i + 4] >> 3 == 15:
+                return h266_size(unescape(data[i + 5:]))
         except (IndexError, ValueError):
             continue                             # cut off at the end of what was collected: try again later
         if kind == 0x02 and data[i + 3] == 0xB3 and i + 7 <= len(data):
@@ -153,6 +187,7 @@ class TsInfo:
         self.pmt_pid = self.video_pid = self.video_kind = None
         self.service = self.provider = self.video = self.audio = ""
         self.size = None
+        self.forced_video = ""              # "AV1": read by the converter (av1_ts.py), the PMT calls it private data
         self.collected = b""
 
     def feed_stream(self, chunk):
@@ -248,9 +283,13 @@ class TsInfo:
                 j += 2 + section[j + 1]
             i += 5 + size
 
+    def set_video(self, name, size):
+        with self.lock:
+            self.forced_video, self.size = name, size
+
     def snapshot(self):
         with self.lock:
-            return {'service': self.service, 'provider': self.provider, 'video': self.video, 'audio': self.audio,
+            return {'service': self.service, 'provider': self.provider, 'video': self.forced_video or self.video, 'audio': self.audio,
                     'width': self.size[0] if self.size else None, 'height': self.size[1] if self.size else None}
 
 

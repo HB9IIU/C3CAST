@@ -119,11 +119,12 @@ class WebCodec(unittest.TestCase):
             self.assertIn("libvvenc", response.json["error"])
             process.assert_not_called()
 
-    def test_page_has_off_by_default_switch_and_explanation(self):
+    def test_page_has_codec_selector(self):
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
-        self.assertIn(b'id="vvc" type="checkbox" autocomplete="off"', response.data)
-        self.assertIn(b'H.266, in plain language', response.data)
+        for codec in ("h264", "h265", "h266", "av1"):
+            self.assertIn(f'name="codec" id="codec_{codec}"'.encode(), response.data)
+        self.assertIn(b'value="h265" autocomplete="off" checked', response.data)
 
 
 if __name__ == "__main__":

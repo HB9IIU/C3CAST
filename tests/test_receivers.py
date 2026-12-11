@@ -1,6 +1,8 @@
 """Receiver ownership, assignment and browser embedding without opening USB hardware."""
 import sys
 import unittest
+import threading
+import time
 from pathlib import Path
 from unittest.mock import patch, MagicMock
 
@@ -9,11 +11,22 @@ import app as web
 import receivers
 import tuner_assignment
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'webapp' / 'receiver'))
-from tuners import QocastBackend
+from tuners import QocastBackend, UdpSource
 import usb_devices
 
 
 class Receivers(unittest.TestCase):
+    def test_unlocked_udp_wait_is_cancelled_promptly(self):
+        source = UdpSource(0, first_timeout=30)
+        result = []
+        worker = threading.Thread(target=lambda: result.append(source.read1(4096)))
+        worker.start()
+        time.sleep(.05)
+        source.close()
+        worker.join(timeout=1)
+        self.assertFalse(worker.is_alive(), 'a cancelled tuner wait must not block a new selection')
+        self.assertEqual(result, [b''])
+
     def test_absent_hardware_and_invalid_number(self):
         with patch.object(tuner_assignment, 'slots', return_value=[]):
             client = web.app.test_client()
@@ -97,8 +110,30 @@ class Receivers(unittest.TestCase):
             devices.append(dict(id='picotuner', count=1, label='PicoTuner', usb_ids=[[1, 2]]))
         with patch.object(usb_devices, 'detect', return_value=devices), \
              patch.object(tuner_assignment, 'free_tuners', return_value=free), \
+             patch.object(tuner_assignment, '_pro2_serials', return_value=set()), \
+             patch.object(tuner_assignment.pico_network, 'found', return_value=[]), \
              patch.object(tuner_assignment, '_driver_readable', return_value=readable):
             return [(s['tuner'], s['channel'], s['serial']) for s in tuner_assignment._enumerate()]
+
+    def test_network_pico_and_pro2_share_receiver_service(self):
+        for tuner, serial in (('picotuner_eth', '192.168.0.9-9900'), ('minitiouner', 'PRO123')):
+            slots = [dict(tuner=tuner, channel=n, serial=serial, label=f'{tuner} {n}') for n in (1, 2)]
+            with self.subTest(tuner=tuner), patch.object(receivers, '_workers', {}), \
+                 patch.object(receivers, '_closing', False), patch.object(tuner_assignment, 'slots', return_value=slots), \
+                 patch.object(receivers.threading, 'Thread'):
+                receivers.start(2)
+                self.assertEqual(receivers._workers[2]['service_port'], receivers._workers[1]['service_port'])
+                self.assertEqual(receivers._workers[2]['ts_port'], receivers._workers[1]['ts_port2'])
+
+    def test_network_and_pro2_assignment(self):
+        devices = [dict(id='minitiouner', count=1, label='MiniTiouner')]
+        with patch.object(usb_devices, 'detect', return_value=devices), \
+             patch.object(tuner_assignment, 'free_tuners', return_value=['PRO123']), \
+             patch.object(tuner_assignment, '_pro2_serials', return_value={'PRO123'}), \
+             patch.object(tuner_assignment.pico_network, 'found', return_value=[{'address': '192.168.0.9', 'port': 9900}]):
+            slots = tuner_assignment._enumerate()
+        self.assertEqual([(s['tuner'], s['channel']) for s in slots],
+                         [('minitiouner', 1), ('minitiouner', 2), ('picotuner_eth', 1), ('picotuner_eth', 2)])
 
     def test_a_minitiouner_held_by_another_program_is_left_out(self):
         # plugged in but another program holds it: it shows no name, so the PicoTuner gets receivers 1 and 2 (like QOCAST)

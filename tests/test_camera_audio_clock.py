@@ -9,7 +9,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "webapp"), str(ROOT / "host")]
 import app as web
 import camera
-import clap_test
 import qo100_enc as enc
 import stream_tx
 
@@ -47,32 +46,10 @@ class SharedClock(unittest.TestCase):
 
     def test_the_transmit_command_carries_it(self):
         with patch.object(camera, "capture_options", return_value=[]), patch.object(enc, "video_encoder", return_value="libx265"):
-            _, separate = stream_tx.build("camera", "", 500, "3/4", "HB9IIU", "JN36kl", 5, 0, "OBS Virtual Camera", "CABLE Output", 0, "h265", "", True)
-            _, own = stream_tx.build("camera", "", 500, "3/4", "HB9IIU", "JN36kl", 5, 0, "C920", "Microphone (C920)", 0, "h265", "", False)
+            _, separate = stream_tx.build("camera", "", 500, "3/4", "HB9IIU", "JN36kl", 5, 0, "OBS Virtual Camera", "CABLE Output", 0, "h265", True)
+            _, own = stream_tx.build("camera", "", 500, "3/4", "HB9IIU", "JN36kl", 5, 0, "C920", "Microphone (C920)", 0, "h265", False)
         self.assertTrue(has_option(separate))
         self.assertFalse(has_option(own))
-
-    def test_the_clap_test_records_the_transmit_command_to_a_file(self):
-        with patch.object(camera, "capture_options", return_value=[]), patch.object(enc, "video_encoder", return_value="libx265"):
-            _, transmit = stream_tx.build("camera", "", 500, "3/4", "HB9IIU", "JN36kl", 5, 0, "OBS Virtual Camera", "CABLE Output", 0, "h265", "", True)
-        command = clap_test._command(transmit, "tmp")
-        self.assertTrue(has_option(command))                              # the shared clock comes with it
-        self.assertEqual(command[:len(transmit) - 1], transmit[:-1])      # the very same inputs, filters and encoder
-        self.assertNotIn("-", command[len(transmit) - 1:])                # nothing goes to the transmitter
-        self.assertEqual(command.count("-t"), 3)                          # the file, the picture and the level stop together
-        self.assertTrue(any(str(x).endswith("claps.ts") for x in command))
-        self.assertIn("pipe:1", command)
-
-    def test_detect_records_what_start_would_transmit(self):
-        cam = {"name": "Cam", "mic": "Microphone (Cam)", "usb": True}
-        started = []
-        with patch.object(camera, "cameras", return_value=[cam]), patch.object(camera, "capture_options", return_value=[]), \
-             patch.object(enc, "video_encoder", return_value="libx265"), patch.object(camera, "stop_previews"), patch.object(web.time, "sleep"), \
-             patch.object(clap_test, "start", side_effect=lambda command, mic: started.append(command) or True):
-            reply = web.app.test_client().post("/api/audio/detect", json={"camera": "Cam", "audio": "auto", "sr": 500000, "fec": "3/4", "codec": "h265"})
-        self.assertEqual(reply.status_code, 200, reply.get_json())
-        self.assertIn("video=Cam:audio=Microphone (Cam)", started[0])
-        self.assertFalse(has_option(started[0]))                          # its own microphone: device timestamps, as on air
 
     def test_start_passes_the_flag_only_for_another_device(self):
         cam = {"name": "Cam", "mic": "Microphone (Cam)", "usb": True}

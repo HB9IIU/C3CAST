@@ -20,8 +20,10 @@ sys.path.insert(0, str(HERE.parent / "host"))
 import dvbs2  # noqa: E402
 import paths  # noqa: E402
 
-FFMPEG = paths.TOOLS / "ffmpeg" / "bin" / "ffmpeg.exe"     # GPL build: libx265, hevc_nvenc, native aac (no FDK)
+FFMPEG = paths.TOOLS / "ffmpeg" / "bin" / "ffmpeg.exe"     # GPL build: x264, x265, NVENC, VVenC, SVT-AV1, native aac (no FDK)
 MUX_MARGIN = 0.965
+OBS_PORT = 9001                       # OBS streams (SRT) to this port; the encoder listens on it
+OBS_LATENCY_US = 500_000
 SDT_PERIOD_S = 0.5
 CLOCK_TUNING_FILE = paths.RESOURCE / "testcards" / "sbb_clock.qoweb.json"
 
@@ -80,7 +82,9 @@ def melody_expression():
     return f"({volume})*({'+'.join(notes)})"
 
 
-_encoder = None
+CODECS = {"h264": "H.264", "h265": "H.265", "h266": "H.266", "av1": "AV1"}
+_GPU_CPU = {"h264": ("h264_nvenc", "libx264"), "h265": ("hevc_nvenc", "libx265")}
+_encoders = {}
 
 
 def ffmpeg_path(codec="h265"):
@@ -102,22 +106,23 @@ def require_vvc():
         raise ValueError("H.266 needs an FFmpeg build with libvvenc. Select H.265 or install the C3CAST VVC build.")
 
 
-def video_encoder():
-    """"hevc_nvenc" when this PC has a working NVIDIA encoder, otherwise "libx265" (software). Decided once, silently, by
-    a 0.2 s trial encode (a GPU-less PC lists hevc_nvenc too, but cannot use it). C3CAST_ENCODER=nvenc|software overrides."""
-    global _encoder
+def video_encoder(codec="h265"):
+    """The NVIDIA encoder for H.264 or H.265 when this PC has a working one, otherwise the software one. Decided once per
+    codec, silently, by a 0.2 s trial encode (a GPU-less PC lists NVENC too, but cannot use it).
+    C3CAST_ENCODER=nvenc|software overrides."""
+    gpu, cpu = _GPU_CPU[codec]
     forced = os.environ.get("C3CAST_ENCODER", "").strip().lower()
     if forced in ("nvenc", "software"):
-        return "hevc_nvenc" if forced == "nvenc" else "libx265"
-    if _encoder is None:
+        return gpu if forced == "nvenc" else cpu
+    if codec not in _encoders:
         try:
             r = subprocess.run([str(FFMPEG), "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
-                                "color=black:s=256x256:r=30:d=0.2", "-c:v", "hevc_nvenc", "-f", "null", "-"],
+                                "color=black:s=256x256:r=30:d=0.2", "-c:v", gpu, "-f", "null", "-"],
                                capture_output=True, timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            _encoder = "hevc_nvenc" if r.returncode == 0 else "libx265"
+            _encoders[codec] = gpu if r.returncode == 0 else cpu
         except (OSError, subprocess.SubprocessError):
-            _encoder = "libx265"
-    return _encoder
+            _encoders[codec] = cpu
+    return _encoders[codec]
 
 
 def x265_preset(size):
@@ -135,9 +140,9 @@ def clock_tuning(sr_ks, fec):
     return entry["tuning"] if entry and entry.get("passed") else {}
 
 
-def settings(sr_ks, fec, tuning=None, codec="h265"):
+def settings(sr_ks, fec, tuning=None, codec="h265", still=False):
     """Everything the ffmpeg command needs for one SR/FEC (tuning: size, fps, rate, multipass; may be empty)."""
-    if codec not in ("h265", "h266"):
+    if codec not in CODECS:
         raise ValueError("unknown video codec")
     tuning = tuning or {}
     t = QO100[(sr_ks, fec)]
@@ -145,43 +150,98 @@ def settings(sr_ks, fec, tuning=None, codec="h265"):
     mux = int(cap * MUX_MARGIN)
     video = (mux - t["audio_k"] * 1000 - 51520) / 1.12            # DATV-Easy V3.08 formulas
     bufsize = video / 4 + 180000
-    encoder = "libvvenc" if codec == "h266" else video_encoder()
+    encoder = {"h266": "libvvenc", "av1": "libsvtav1"}.get(codec) or video_encoder(codec)
+    size = tuning.get("size") or t["size"]
+    if codec == "av1" and sr_ks <= 1000 and not still:
+        # QOCAST: SVT-AV1 cannot get a large picture down to a small stream's rate, and the stream overflows.
+        # A still picture needs few bits: it fits at every size (checked on real.png), so it keeps the normal table size
+        limit = "854x480" if sr_ks <= 333 else "960x540"
+        size = min(size, limit, key=lambda x: int(x.split("x")[0]))
     # QOCAST's video-rate stretch (up to 1.3) was tuned on NVENC, which undershoots on the static clock card. x265 follows
     # its target, so with the stretch video + audio could exceed the multiplex: software encoding uses the plain budget.
-    rate = 0.8 if codec == "h266" else tuning.get("rate", 1.0) if encoder == "hevc_nvenc" else 1.0
-    return {"codec": codec, "encoder": encoder, "size": tuning.get("size") or t["size"], "fps": tuning.get("fps", 30), "multipass": tuning.get("multipass", "disabled"),
+    rate = 0.8 if codec == "h266" else 0.9 if codec == "av1" else tuning.get("rate", 1.0) if encoder == "hevc_nvenc" else 1.0
+    return {"codec": codec, "encoder": encoder, "size": size, "fps": tuning.get("fps", 30), "multipass": tuning.get("multipass", "disabled"),
             "capacity": cap, "muxrate": mux, "audio_k": t["audio_k"], "channels": t["channels"],
             "pcr_ms": t["pcr_ms"], "pat_s": t["pat_s"], "sdt_s": SDT_PERIOD_S,
             "video_bps": round(video * rate), "bufsize": round(bufsize * rate), "rate": rate}
 
 
-def plan(sr_ks, fec, source, codec="h265"):
-    s = source_settings(source, sr_ks, fec, codec)
+def plan(sr_ks, fec, source, codec="h265", picture=None):
+    s = source_settings(source, sr_ks, fec, codec, picture)
     return {"capacity_kbps": round(s["capacity"] / 1000), "mux_kbps": round(s["muxrate"] / 1000), "size": s["size"], "fps": s["fps"],
             "video_kbps": round(s["video_bps"] / 1000), "audio_kbps": s["audio_k"], "rate": s["rate"],
-            "audio": "AAC-LC", "channels": s["channels"], "codec": "H.266" if codec == "h266" else "H.265",
-            "encoder": "GPU" if s["encoder"] == "hevc_nvenc" else "software"}
+            "audio": "AAC-LC", "channels": s["channels"], "codec": CODECS[codec],
+            "encoder": "GPU" if s["encoder"].endswith("_nvenc") else "software"}
 
 
-def source_settings(source, sr_ks, fec, codec="h265"):
-    """VVC video-file profile measured separately; H.265 and other sources retain their profiles."""
-    s = settings(sr_ks, fec, clock_tuning(sr_ks, fec) if source == "clock" else None, codec)
-    if source == "video" and codec == "h266":
-        s.update(size="640x360", fps=24)
-        if s["video_bps"] > 300000:
-            s.update(video_bps=300000, bufsize=255000)
+def source_settings(source, sr_ks, fec, codec="h265", picture=None):
+    """Encoding settings for a picture, clock or camera source. A picture (path) that is smaller than the table size is never
+    enlarged: it sits at its own size on a 16:9 canvas (s["still"] == "pad"); a bigger one is shrunk to the table size ("fit")."""
+    s = settings(sr_ks, fec, clock_tuning(sr_ks, fec) if source == "clock" else None, codec, still=source == "picture")
+    if source == "picture" and picture:
+        s["size"], s["still"] = still_size(s["size"], picture_dimensions(picture))
     return s
 
 
+FFPROBE = FFMPEG.with_name("ffprobe.exe")
+_dimensions = {}
+
+
+def picture_dimensions(path):
+    """(width, height) of an image file, or None when it cannot be read. Remembered per file and modification time."""
+    try:
+        key = (str(path), os.path.getmtime(path))
+    except OSError:
+        return None
+    if key not in _dimensions:
+        found = None
+        try:
+            out = subprocess.run([str(FFPROBE), "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", str(path)],
+                                 capture_output=True, text=True, timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout.strip()
+            w, h = (int(v) for v in out.split(",")[:2])
+            found = (w, h) if w > 0 and h > 0 else None
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+        _dimensions[key] = found
+    return _dimensions[key]
+
+
+def still_size(table_size, dimensions):
+    """(canvas size, how) for a still picture; the canvas is always 16:9, which every receiver expects.
+    "pad": the picture fits inside the table size, so it is never enlarged: it sits at its own size on the smallest 16:9 canvas
+    that holds it, with black bars where its shape differs. "fit": it is bigger, so it is shrunk to fit the table size (black bars too)."""
+    tw, th = (int(v) for v in table_size.split("x"))
+    if not dimensions:
+        return table_size, "fit"
+    w, h = dimensions
+    if w <= tw and h <= th:
+        ch = -(-max(h, -(-w * 9 // 16)) // 2) * 2              # the canvas height, even, at least the picture's
+        cw = -(-(ch * 16) // 9 // 2) * 2                        # the width for 16:9, even
+        while cw < w:
+            cw += 2
+        if cw <= tw and ch <= th:
+            return f"{cw}x{ch}", "pad"
+    return table_size, "fit"
+
+
 def _video_options(s, size, video, extra):
-    """H.265 options: QOCAST's NVENC set on a GPU, otherwise libx265 with the same GOP (100 frames at 30 fps) and rate limits."""
+    """QOCAST's options for each encoder. H.264 and H.265: GOP of 100 frames at 30 fps and constant rate."""
     gop = str(round(100 * s["fps"] / 30))
     if s["encoder"] == "libvvenc":
         return ["-c:v", "libvvenc", *size, "-r", str(s["fps"]), "-pix_fmt", "yuv420p10le",
                 "-preset", "faster", "-period", "2", "-b:v", video,
                 "-maxrate", str((3 * int(video) + 1) // 2), "-bufsize", str(s["bufsize"])]
-    if s["encoder"] == "hevc_nvenc":
-        return ["-c:v", "hevc_nvenc", *size, "-r", str(s["fps"]),
+    if s["encoder"] == "libsvtav1":
+        # variable bitrate: QOCAST measured that SVT-AV1's constant-rate low-delay mode does not hold the rate
+        return ["-c:v", "libsvtav1", *size, "-r", str(s["fps"]), "-pix_fmt", "yuv420p", "-preset", "8",
+                "-g", str(2 * s["fps"]), "-b:v", video]
+    if s["encoder"] == "libx264":
+        return ["-c:v", "libx264", *size, "-r", str(s["fps"]), "-profile:v", "main", "-pix_fmt", "yuv420p",
+                "-preset", "veryfast", "-tune", "zerolatency",
+                "-b:v", video, "-minrate", video, "-maxrate", video, "-bufsize", str(s["bufsize"]),
+                "-x264-params", f"keyint={gop}:min-keyint={gop}:nal-hrd=cbr:force-cfr=1"]
+    if s["encoder"] in ("h264_nvenc", "hevc_nvenc"):
+        return ["-c:v", s["encoder"], *size, "-r", str(s["fps"]),
                 "-b_ref_mode", "disabled", "-profile:v", "main", "-pix_fmt", "yuv420p",
                 "-preset:v", "p7", "-tune:v", "ll", "-rc:v", "cbr", "-g", gop,
                 "-b:v", video, "-minrate", video, "-maxrate", str(int(video) + 1),

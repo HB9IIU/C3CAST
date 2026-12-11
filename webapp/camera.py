@@ -15,7 +15,7 @@ import qo100_enc
 import version
 
 FOLDER = paths.DATA / "overlays"
-MARQUEE_TEXT = f"Transmitted with {version.APP_NAME} (GitHub HB9IIU) · Firmware by SP8ESA"
+MARQUEE_TEXT = f"Transmitted with {version.APP_NAME} Version {version.__version__} (GitHub HB9IIU)"
 TIME_TEXT = "%{gmtime:%H\\:%M\\:%S} UTC"       # ffmpeg text expansion; the file holds %{gmtime:%H\:%M\:%S} UTC
 LOCAL_TIME_TEXT = "%{localtime:%H\\:%M\\:%S} LOCAL"
 DEFAULT_LOOK = {"banner": True, "marquee": True, "local_time": False}   # what is drawn on the camera picture (Setup page)
@@ -23,7 +23,7 @@ FONT = "C:/Windows/Fonts/arialbd.ttf"           # banner: bold
 MARQUEE_FONT = "C:/Windows/Fonts/arial.ttf"     # marquee: regular, calmer to read
 BAND = 0.055                                    # band height, part of the picture height
 MARQUEE_SPEED = 90 / 720                        # picture heights per second (90 px/s at 720p)
-MARQUEE_GAP = "        ·        "
+MARQUEE_GAP = " " * 17
 SHADE = "black@0.65"
 
 # Live microphones are often too loud and clip. A compressor (4:1 above -20 dBFS, no look-ahead) brings speech to about
@@ -161,7 +161,7 @@ def overlay_filter(callsign, look=None):
         f":expansion=normal:x=w-tw-{margin}:y={middle}",
     ]
     bottom = [
-        f"drawbox=x=0:y=ih-{band}:w=iw:h={band}:color={SHADE}:t=fill",
+        f"drawbox=x=0:y=ih-{band}:w=iw:h={band}+2:color={SHADE}:t=fill",     # +2: the band reaches the last row whatever the rounding
         # Starts at the right edge, scrolls left, comes back after one full pass.
         f"drawtext={style(MARQUEE_FONT)}:textfile='{_write('marquee.txt', unit)}'"
         f":expansion=none:x=w-mod(t*h*{MARQUEE_SPEED:.4f}\\,w+tw):y=h-{text_band}+{middle}",

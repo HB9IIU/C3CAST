@@ -18,7 +18,6 @@
     <span class="grow"></span>
     <span class="utc" id="utc"><b>--:--:--</b> UTC</span>
     <span id="state" class="chip"><i class="led"></i><span id="stateText">idle</span></span>
-    <button id="playerBtn" class="btn d-none" type="button" title="Open the H.266 Player: receive and watch DATV"><svg class="i"><use href="#i-monitor"/></svg>Player</button>
     <a href="/setup" class="btn" title="Setup"><svg class="i"><use href="#i-sliders"/></svg>Setup</a>
     <button id="quitBtn" class="btn danger" title="Stop any transmission and close C3CAST"><svg class="i"><use href="#i-power"/></svg>END</button>
   </header>
@@ -51,13 +50,22 @@
   </div>
   <div id="askVvc" class="modal d-none">
     <div class="panel box" style="width:min(92vw,30rem);text-align:left">
-      <div class="ph"><svg class="i"><use href="#i-warn"/></svg>Transmit in H.266?</div>
+      <div class="ph"><svg class="i"><use href="#i-warn"/></svg>Transmit in AV1?</div>
       <div class="pb">
-        <div class="warnbox" role="alert"><svg class="i"><use href="#i-warn"/></svg><div><b>Most DATV viewers cannot decode H.266.</b> They will see no picture. Use this mode only for tests with stations that have agreed to take part.</div></div>
+        <div class="warnbox" role="alert"><svg class="i"><use href="#i-warn"/></svg><div><b>Most DATV viewers cannot decode AV1.</b> They will see no picture. Use this mode only for tests with stations that have agreed to take part.</div></div>
         <div class="row" style="justify-content:center;margin-top:1rem">
-          <button id="vvcGo" class="btn danger" type="button">Transmit in H.266</button>
+          <button id="vvcGo" class="btn danger" type="button">Transmit in AV1</button>
           <button id="vvcCancel" class="btn" type="button">Cancel</button>
         </div>
+      </div>
+    </div>
+  </div>
+  <div id="modeInfo" class="modal d-none">
+    <div class="panel box" style="width:min(92vw,30rem);text-align:left">
+      <div class="ph"><svg class="i"><use href="#i-warn"/></svg><span id="modeTitle"></span></div>
+      <div class="pb">
+        <p id="modeText" style="margin:0;font-size:1.1rem;line-height:1.5"></p>
+        <div class="row" style="justify-content:center;margin-top:1rem"><button id="modeOk" class="btn" type="button">OK</button></div>
       </div>
     </div>
   </div>
@@ -73,22 +81,6 @@
       </div>
     </div>
   </div>
-  <div id="infoVideo" class="modal d-none">
-    <div class="panel box" style="width:min(94vw,44rem);text-align:left">
-      <div class="ph"><svg class="i"><use href="#i-info"/></svg>Preparing a video</div>
-      <div class="pb" style="line-height:1.55">
-        <p style="margin:0 0 .6rem"><b>Almost any video works.</b> C3CAST fits the picture to the size your symbol rate and FEC allow, adds black bars if it is not 16:9, and loops it until Stop. What can go wrong is your PC decoding a very large file <b>live</b>.</p>
-        <p style="margin:0 0 .6rem"><b>Best:</b> MP4 with H.264 or H.265 and AAC sound, 16:9, <b>1280&times;720</b> or smaller, 25 or 30 frames per second (24 is ideal for the H.266 test mode). Any length is fine.</p>
-        <p style="margin:0 0 .6rem"><b>To prepare a file,</b> open a command window in the C3CAST folder and run this, with your own file names. It uses the ffmpeg that comes with C3CAST:</p>
-        <pre id="videoCmd" style="margin:0 0 .6rem;padding:.6rem .8rem;background:var(--bg);border:1px solid var(--line-hi);border-radius:.3rem;white-space:pre-wrap;word-break:break-all">tools\ffmpeg\bin\ffmpeg.exe -i input.mp4 -vf scale=-2:720,fps=30 -c:v libx265 -crf 24 -c:a aac -b:a 128k videos\output.mp4</pre>
-        <p style="margin:0 0 .9rem;color:var(--dim)">The new file lands in the <b>videos</b> folder. Press <b>Reload</b>, and it is in the list.</p>
-        <div class="row" style="justify-content:center">
-          <button id="videoCopy" class="btn" type="button">Copy the command</button>
-          <button id="videoClose" class="btn" type="button">Close</button>
-        </div>
-      </div>
-    </div>
-  </div>
   <div id="infoPictures" class="modal d-none">
     <div class="panel box" style="width:min(92vw,30rem);text-align:left">
       <div class="ph"><svg class="i"><use href="#i-info"/></svg>Your own pictures</div>
@@ -99,38 +91,34 @@
       </div>
     </div>
   </div>
-  <div id="infoDelay" class="modal d-none">
+  <div id="infoObs" class="modal d-none">
     <div class="panel box" style="width:min(92vw,34rem);text-align:left">
-      <div class="ph"><svg class="i"><use href="#i-info"/></svg>Audio delay<span class="grow"></span><small style="color:var(--amber)">experimental</small></div>
+      <div class="ph"><svg class="i"><use href="#i-info"/></svg>OBS as the source</div>
       <div class="pb" style="line-height:1.55">
-        <p style="margin:0 0 .7rem"><b>The problem.</b> A USB camera often delivers its picture a little later than its microphone delivers the sound, so lips and voice drift apart.</p>
-        <p style="margin:0 0 .7rem"><b>The test.</b> Clap your hands 6 to 8 times in front of the camera, not in a steady rhythm. C3CAST records 12 seconds, finds every clap in the picture (your hands meeting) and in the sound, and measures how far apart they are.</p>
-        <p style="margin:0 0 .7rem"><b>The result.</b> A suggested delay in milliseconds: plus delays the sound, minus delays the picture. Press <b>Apply</b>, then fine-tune with&nbsp;+&nbsp;and&nbsp;&minus;. For a good result use good light, a quiet room and the microphone you will transmit with, and watch the level bar: it must move when you clap.</p>
-        <p style="margin:0 0 1rem;color:var(--dim)">The suggestion can be off by about 100 ms. Always check the lip-sync on a receiver and adjust.</p>
-        <div class="row" style="justify-content:center"><button id="infoClose" class="btn" type="button">Close</button></div>
+        <ol style="margin:0 0 .8rem;padding-left:1.3rem">
+          <li>In OBS open <b>Settings</b>, then <b>Stream</b>.</li>
+          <li>Service: <b>Custom</b>.</li>
+          <li>Server: <b id="obsUrl">srt://127.0.0.1:9001</b> <button id="obsCopy" class="btn" type="button">Copy</button></li>
+          <li>Leave the stream key empty, then click <b>Start Streaming</b>.</li>
+        </ol>
+        <p style="margin:0 0 .7rem">The picture appears in C3CAST, then press <b>Start</b>. Sound goes along with the picture.</p>
+        <p style="margin:0 0 1rem;color:var(--dim)">OBS may stay on before and after the transmission. It may also run on another PC: use this PC's address instead of 127.0.0.1.</p>
+        <div class="row" style="justify-content:center"><button id="obsInfoClose" class="btn" type="button">Close</button></div>
       </div>
     </div>
   </div>
-  <dialog id="infoVvc" class="vvc-dialog" aria-labelledby="vvcTitle">
-    <div class="vvc-titlebar"><img src="{{ url_for('static', filename='vvc-logo.jpg') }}" alt="VVC — Versatile Video Coding" width="300" height="86"></div>
-    <div class="ph" id="vvcTitle"><svg class="i"><use href="#i-info"/></svg>H.266, in plain language</div>
-    <div class="pb">
-      <div class="warnbox" role="alert"><svg class="i"><use href="#i-warn"/></svg><div><b>Most DATV viewers cannot decode H.266.</b> They will see no picture. Use this mode only for tests with stations that have agreed to take part, and switch back to H.265 for normal operation.</div></div>
-      <p><b>A different way to pack the picture.</b> H.266 (also called VVC) is a newer video compression format. It aims to fit more picture detail into the same radio bandwidth. Better pictures are possible, but are not guaranteed.</p>
-      <p><b>Your PC does more work.</b> This experimental mode uses the CPU, even if you have an NVIDIA GPU. The picture can take several seconds to start. At larger picture sizes your PC may struggle to keep up.</p>
-      <p><b>The receiver must understand H.266.</b> VLC 3 and QOCAST's normal Player cannot display it. Use the <b>HB9IIU Experimental H.266 Player</b>: press <b>Player</b> at the top of this page (it lives in the <b>H266-Player</b> folder next to C3CAST.exe), or a recent ffplay with VVC decoding (FFmpeg 7.1 or newer). Check your receiver before trying it on air.</p>
-      <p><b>The radio and sound stay the same.</b> Only video compression changes. Your frequency, symbol rate, FEC and AAC sound settings stay as selected. This mode has been tested only briefly on air by HB9IIU; more testing by other users is welcome.</p>
-      <p><b>Video-file test profile.</b> Movies use 640×360 at 24 fps, with video bitrate capped at 300 kb/s, to keep CPU work manageable. Camera, clock and picture profiles remain separate and can need a faster PC.</p>
-      <p>Leave the switch off for normal H.265 operation. It resets to off when this page opens.</p>
-      <form method="dialog"><button class="btn" type="submit">Got it</button></form>
-    </div>
-  </dialog>
   <div id="bye" class="modal off d-none"><div><img class="logo" src="/static/logo.svg" alt=""><p>C3CAST has stopped.<br>73 de HB9IIU</p><small>you can close this tab</small></div></div>
 
   <div class="dev">
     <span id="conn" class="chip wait"><i class="led"></i><span id="connText">checking</span></span>
     <span id="connInfo" class="info"></span>
     <span class="grow"></span>
+    <div id="modeSwitch" class="seg mode-seg" title="Satellite: normal. Local: practise at home, your receiver hears your transmitter directly">
+      <input type="radio" name="mode" id="modeSat" value="sat" autocomplete="off" checked>
+      <label for="modeSat">Satellite</label>
+      <input type="radio" name="mode" id="modeLocal" value="local" autocomplete="off">
+      <label for="modeLocal">Local</label>
+    </div>
     <button id="flashBtn" class="btn" title="Flash the firmware to a board"><svg class="i"><use href="#i-chip"/></svg>Flash</button>
     <button id="recheck" class="btn" title="Check the board again"><svg class="i"><use href="#i-refresh"/></svg>Check</button>
   </div>
@@ -162,41 +150,29 @@
             <label for="srcClock"><svg class="i"><use href="#i-clock"/></svg>SBB clock</label>
             <input type="radio" name="source" id="srcCamera" value="camera">
             <label for="srcCamera"><svg class="i"><use href="#i-camera"/></svg>USB camera</label>
-            <input type="radio" name="source" id="srcVideo" value="video">
-            <label for="srcVideo"><svg class="i"><use href="#i-play"/></svg>Video</label>
+            <input type="radio" name="source" id="srcObs" value="obs">
+            <label for="srcObs"><svg class="i"><use href="#i-camera"/></svg>OBS</label>
+          </div>
+        </div>
+        <div class="field d-none" id="obsBox">
+          <div class="row" style="gap:.5rem">
+            <span class="hint" style="margin:0;flex:1">OBS: press Start Streaming in OBS, the picture appears here.</span>
+            <button id="obsInfoBtn" class="btn" type="button" title="How to set up OBS" aria-label="How to set up OBS"><svg class="i"><use href="#i-info"/></svg></button>
           </div>
         </div>
         <select id="picture" class="d-none" aria-hidden="true"></select>      <!-- holds the chosen picture; the arrows below pick it -->
-        <div class="field d-none" id="videoBox">
-          <div class="lab"><label for="video">Video file</label><button id="videoHelp" class="btn" type="button" title="How to prepare a video" aria-label="How to prepare a video"><svg class="i"><use href="#i-info"/></svg></button></div>
-          <select id="video" aria-label="Video file"></select>
-          <div id="videoInfo" class="hint"></div>
-          <div id="videoWarn" class="warnbox d-none" role="alert"><svg class="i"><use href="#i-warn"/></svg><div id="videoWarnText"></div></div>
-          <div class="hint"><span>Add files to the <b>videos</b> folder next to C3CAST.exe (from source: webapp/videos), then press Reload. The selected video loops until Stop.</span></div>
-          <div id="videoCredit" class="hint"></div>
-        </div>
         <div class="field d-none" id="cameraBox">
           <select id="camera"></select>
           <select id="audio" style="margin-top:.5rem" title="Sound source"></select>
-          <div id="levelBar" class="d-none" style="height:.5rem;margin:.4rem 0;background:var(--line);border-radius:.25rem;overflow:hidden" title="Microphone level"><i id="levelFill" style="display:block;height:100%;width:0;background:var(--ok);transition:width .1s"></i></div>
-          <div id="delayRow" class="row" style="margin-top:.5rem;gap:.5rem 1rem">
-            <span style="color:var(--dim)">Audio delay</span>
-            <span class="row" style="gap:.3rem" title="Sound delay: plus delays the sound, minus delays the picture">
-              <button id="delayDec" class="btn" type="button">&minus;</button>
-              <b id="delayVal" style="min-width:5.2rem;text-align:center;font-family:var(--mono)">0 ms</b>
-              <button id="delayInc" class="btn" type="button">+</button>
-            </span>
-            <span class="row" style="gap:.3rem">
-              <button id="detectBtn" class="btn" type="button" title="Clap in front of the camera and C3CAST suggests a delay (experimental)">Detect audio delay</button>
-              <button id="detectInfo" class="btn" type="button" title="What is this?" aria-label="What is this?"><svg class="i"><use href="#i-info"/></svg></button>
-            </span>
+          <div id="delayRow" class="row" style="margin-top:.5rem;gap:.5rem 1rem;flex-wrap:nowrap" title="Sound delay: plus delays the sound, minus delays the picture">
+            <span style="color:var(--dim);white-space:nowrap">Audio delay</span>
+            <input type="range" id="delaySlider" min="-3000" max="3000" step="10" value="0" autocomplete="off" style="flex:1;min-width:6rem" aria-label="Audio delay in milliseconds">
+            <b id="delayVal" style="min-width:5.5rem;text-align:right;font-family:var(--mono)">0 ms</b>
           </div>
-          <div id="detectMsg" class="hint d-none"></div>
           <div id="cameraInfo" class="hint"></div>
         </div>
         <div class="screen">
           <img id="preview" alt="">
-          <video id="videoPreview" class="d-none" controls muted loop playsinline preload="metadata" aria-label="Video preview"></video>
           <button type="button" class="carousel-arrow prev d-none" id="picPrev" aria-label="Previous picture">&lsaquo;</button>
           <button type="button" class="carousel-arrow next d-none" id="picNext" aria-label="Next picture">&rsaquo;</button>
           <div id="screenWait" class="wait d-none"><svg class="i"><use href="#i-camera"/></svg><span id="waitText"></span></div>
@@ -262,12 +238,14 @@
           <input type="range" id="level" min="{{ lmin }}" max="{{ lmax }}" value="{{ ldef }}" autocomplete="off">
         </div>
         <div class="field tx-codec">
-          <div class="row">
-            <label class="vvc-switch"><input id="vvc" type="checkbox" autocomplete="off"> H.266 / VVC <small>experimental</small></label>
-            <button id="vvcInfo" class="btn" type="button" aria-label="Explain H.266" title="H.266 in plain language"><svg class="i"><use href="#i-info"/></svg></button>
-            <img class="vvc-option-logo" src="{{ url_for('static', filename='vvc-logo.jpg') }}" alt="VVC" width="300" height="86">
+          <div class="lab">Video codec</div>
+          <div class="seg">
+            {% for value, name in [('h264', 'H.264'), ('h265', 'H.265'), ('h266', 'H.266'), ('av1', 'AV1')] %}
+            <input type="radio" name="codec" id="codec_{{ value }}" value="{{ value }}" autocomplete="off" {{ 'checked' if value == 'h265' }}>
+            <label for="codec_{{ value }}">{{ name }}</label>
+            {% endfor %}
           </div>
-          <div id="vvcNote" class="hint d-none">CPU encoding · slower startup</div>
+          <div id="codecNote" class="hint"></div>
         </div>
         <dl class="kv field tx-summary">
           <div><dt>Channel</dt><dd id="pCap">-</dd></div>
@@ -299,7 +277,7 @@
         <button class="btn rx-popup-close d-none" type="button" aria-label="Close enlarged receiver">Close &times;</button>
         <button class="btn rx-full" type="button" title="Fullscreen receiver">⛶</button>
       </div>
-      <div class="rx-picture"><div class="rx-placeholder"><div class="rx-empty"><strong>No receiver connected</strong><p>C3CAST automatically detects MiniTiouner, PicoTuner and RTL-SDR USB receivers.</p><p>Connect your receiver, then restart C3CAST to refresh detection.</p></div></div></div>
+      <div class="rx-picture"><div class="rx-placeholder"><div class="rx-empty"><strong>No receiver connected</strong><p>C3CAST automatically detects MiniTiouner, PicoTuner and RTL-SDR USB receivers.</p><p>Connect your receiver, then restart C3CAST to refresh detection.</p><p>It may also be in use by another program, such as Open Tuner. Close that program, then restart C3CAST.</p></div></div></div>
       <div class="pb rx-details">
         <div class="rx-stream">
           <div class="row rx-station"><b data-rx-field="station">No stream</b><span class="grow"></span><span class="rx-lock">Idle</span></div>
@@ -323,7 +301,15 @@
       <div class="cpu-tele" title="Total system CPU usage across all processors, including C3CAST and the browser"><dt>CPU load</dt><dd><span id="cpuValue">—</span><span id="cpuMeter" class="cpu-meter" role="progressbar" aria-label="Total system CPU load" aria-valuemin="0" aria-valuemax="100"><span id="cpuFill"></span></span></dd></div>
     </dl>
     <div id="error" class="err d-none"></div>
-    <pre id="log"></pre>
+    <div id="msgs" class="msgs" role="status" aria-live="polite"></div>
+    <div id="diag" class="diag d-none">
+      <div class="charts">
+        <div class="chart"><div class="chart-t"><span>Board buffer</span><b id="bufNow"></b></div><canvas id="bufChart" height="110"></canvas></div>
+        <div class="chart"><div class="chart-t"><span>Padding</span><b id="padNow"></b></div><canvas id="padChart" height="110"></canvas></div>
+      </div>
+      <div id="events" class="events"></div>
+    </div>
+    <details class="rawlog"><summary>Raw output</summary><pre id="log"></pre></details>
   </section>
 
   <footer><span>{{ app_name }} v{{ app_version }} &middot; by HB9IIU</span><span>firmware: SP8ESA ESP32-DATV &middot; PTT on D10</span></footer>
@@ -334,15 +320,13 @@
 const $ = id => document.getElementById(id);
 const val = name => document.querySelector(`input[name=${name}]:checked`).value;
 const CHIP = {idle: ['', 'idle'], starting: ['warn', 'starting'], transmitting: ['air', 'on air'], stopping: ['warn', 'stopping'], error: ['bad', 'error']};
+let clientError = '';
 let busy = false, board = false, flashing = false, freqOk = true;
-const selectedCodec = () => $('vvc').checked ? 'h266' : 'h265';
+const selectedCodec = () => val('codec');
+const CODEC_NOTES = {h266: 'slower startup', av1: 'experimental'};
 $('level').value = {{ level_min }}; // Start at the configured minimum, never a previous high setting.
-$('vvc').checked = false;
-$('vvcInfo').onclick = () => $('infoVvc').showModal();
-$('vvc').onchange = () => {
-  $('vvcNote').classList.toggle('d-none', !$('vvc').checked);
-  updatePlan();
-};
+$('codec_h265').checked = true;
+document.querySelectorAll('input[name=codec]').forEach(e => e.onchange = () => updatePlan());
 let band = {offset_mhz: 8089.5, allowed: {}, min: 2300, max: 2450};
 
 const chip = (id, cls, text) => { $(id).className = 'chip ' + cls; $(id + 'Text').textContent = text; };
@@ -362,6 +346,28 @@ async function post(url, body) {
   const r = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
   return {ok: r.ok, data: await r.json().catch(() => ({}))};
 }
+
+function showMode(local) {
+  window.c3Local = local;
+  $(local ? 'modeLocal' : 'modeSat').checked = true;
+  window.batcRedraw?.();
+}
+function modeMessage(title, text) {
+  $('modeTitle').textContent = title; $('modeText').textContent = text;
+  $('modeInfo').classList.remove('d-none');
+}
+$('modeOk').onclick = () => $('modeInfo').classList.add('d-none');
+window.c3LocalOnly = () => modeMessage('Only your own signal', 'In Local mode the receiver hears only your own transmitter, not the satellite. To receive other stations, switch back to Satellite.');
+document.querySelectorAll('input[name=mode]').forEach(e => e.onchange = async () => {
+  const local = val('mode') === 'local';
+  const r = await post('/api/mode', {local});
+  if (!r.ok) { showMode(!local); modeMessage('Mode not changed', r.data.error || 'C3CAST did not answer.'); return; }
+  showMode(local);
+  window.c3RestartReceivers?.();
+  modeMessage(local ? 'Local mode' : 'Satellite mode', local
+    ? 'Put a small antenna (a short piece of wire) on the transmitter and one on the receiver, in place of the LNB cable.'
+    : 'Put the LNB cable back on the receiver.');
+});
 
 async function checkBoard() {
   chip('conn', 'wait', 'checking'); $('connInfo').textContent = '';
@@ -398,46 +404,26 @@ async function loadPictures() {
 
 const isClock = () => val('source') === 'clock';
 const isCamera = () => val('source') === 'camera';
-const isVideo = () => val('source') === 'video';
-async function loadVideos() {
-  const names = await (await fetch('/api/videos')).json();
-  const pick = $('video'), keep = pick.value;
-  pick.replaceChildren(...names.map(name => new Option(name, name)));
-  if (!names.length) pick.add(new Option('No videos yet', ''));
-  if (names.includes(keep)) pick.value = keep;
-  if (isVideo()) showPreview();
+const isObs = () => val('source') === 'obs';
+let obsConnected = false, obsOn = false;
+function obsListen(on) {                   // listen for OBS only while the OBS source is chosen
+  if (on === obsOn) return;
+  obsOn = on;
+  fetch('/api/obs-listen', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({on})});
+}
+function syncObs(o) {                       // called with every status: the picture when OBS is connected, else a hint
+  obsConnected = Boolean(o && o.connected);
+  if (!isObs()) return;
+  $('onair').classList.toggle('d-none', !busy);
+  if (obsConnected) { setPreview('/api/obs-preview'); }
+  else {
+    setPreview('');
+    cameraWait('failed', (o && o.note) || 'Waiting for OBS: in OBS press Start Streaming.');
+    $('screenWait').classList.remove('failed');
+  }
   updateButtons();
 }
-$('video').onchange = showPreview;
-
-// What is in the chosen video, in plain words, with a warning when it is too heavy to decode live.
-const videoInfoCache = {};
-async function showVideoInfo() {
-  const name = $('video').value;
-  $('videoInfo').textContent = ''; $('videoWarn').classList.add('d-none');
-  if (!name) return;
-  if (!(name in videoInfoCache)) {
-    const r = await fetch('/api/video-info?name=' + encodeURIComponent(name));
-    videoInfoCache[name] = r.ok ? await r.json() : {summary: (await r.json().catch(() => ({}))).error || 'cannot read this file', heavy: '', notes: []};
-  }
-  if ($('video').value !== name) return;                                   // the user chose another file meanwhile
-  const info = videoInfoCache[name];
-  $('videoInfo').textContent = info.summary + (info.notes.length ? ' \u00b7 ' + info.notes.join(' ') : '');
-  if (info.heavy) { $('videoWarnText').textContent = info.heavy; $('videoWarn').classList.remove('d-none'); }
-}
-$('videoHelp').onclick = () => $('infoVideo').classList.remove('d-none');
-$('videoClose').onclick = () => $('infoVideo').classList.add('d-none');
-$('infoVideo').onclick = e => { if (e.target === $('infoVideo')) $('infoVideo').classList.add('d-none'); };
-$('videoCopy').onclick = async () => {
-  try { await navigator.clipboard.writeText($('videoCmd').textContent); $('videoCopy').textContent = 'Copied'; }
-  catch (e) { $('videoCopy').textContent = 'Select the text and copy it'; }
-  setTimeout(() => { $('videoCopy').textContent = 'Copy the command'; }, 2000);
-};
-$('videoPreview').onerror = () => {
-  if (isVideo() && $('video').value) $('previewMsg').textContent = 'Browser preview unavailable for this format. FFmpeg can still transmit a supported video file.';
-};
 let clockTimer = null, cameras = [], previewKey = '', camerasLoaded = false;
-let detecting = false;                      // Detect audio delay is running: the camera is not for the preview then
 
 // The camera picture takes a moment to arrive (or never does): a placeholder instead of the browser's broken-image icon.
 function cameraWait(state, text) {         // 'loading' | 'failed' | 'ok' | 'off'; text replaces the default message
@@ -455,7 +441,7 @@ function setPreview(url) {                  // '' stops the camera stream (the s
 }
 
 function syncCameraPreview() {
-  if (!isCamera() || detecting) return;          // Detect audio delay owns the camera: no preview meanwhile
+  if (!isCamera()) return;
   $('onair').classList.toggle('d-none', !busy);
   $('screenTag').classList.add('d-none');          // the camera picture already carries the overlay
   $('preview').classList.toggle('d-none', busy);
@@ -464,7 +450,7 @@ function syncCameraPreview() {
   setPreview(!busy && $('camera').value ? '/api/camera-preview?camera=' + encodeURIComponent($('camera').value) : '');
 }
 $('preview').onerror = () => { if (isCamera() && previewKey) cameraWait('failed'); };
-$('preview').onload = () => { if (isCamera()) cameraWait('ok'); };
+$('preview').onload = () => { if (isCamera() || isObs()) cameraWait('ok'); };
 
 async function loadCameras() {
   cameras = await (await fetch('/api/cameras')).json();
@@ -480,13 +466,13 @@ async function loadCameras() {
 }
 
 let audioDelay = 0;
-const setDelay = v => { audioDelay = Math.max(-500, Math.min(500, v)); $('delayVal').textContent = (audioDelay > 0 ? '+' : '') + audioDelay + ' ms'; };
+const setDelay = v => { audioDelay = Math.max(-3000, Math.min(3000, v)); $('delaySlider').value = audioDelay; $('delayVal').textContent = (audioDelay > 0 ? '+' : '') + audioDelay + ' ms'; };
 async function loadDelay() {               // every camera + sound source keeps its own delay (saved at Start)
   const r = await (await fetch('/api/audio-delay?camera=' + encodeURIComponent($('camera').value) + '&audio=' + encodeURIComponent($('audio').value))).json();
   setDelay(r.delay);
 }
 let delayTimer = null;
-function changeDelay(v) {                  // by hand (+ / - / Apply): remembered at once for this camera + sound source
+function changeDelay(v) {                  // by hand (the slider): remembered at once for this camera + sound source
   setDelay(v);
   clearTimeout(delayTimer);
   const camera = $('camera').value, audio = $('audio').value, delay = audioDelay;
@@ -494,50 +480,12 @@ function changeDelay(v) {                  // by hand (+ / - / Apply): remembere
     await post('/api/audio-delay', {camera, audio, delay});
   }, 400);
 }
-$('delayDec').onclick = () => changeDelay(audioDelay - 10);
-$('delayInc').onclick = () => changeDelay(audioDelay + 10);
+$('delaySlider').oninput = () => changeDelay(+$('delaySlider').value);
 
-$('detectInfo').onclick = () => $('infoDelay').classList.remove('d-none');
-$('infoClose').onclick = () => $('infoDelay').classList.add('d-none');
-$('infoDelay').onclick = e => { if (e.target === $('infoDelay')) $('infoDelay').classList.add('d-none'); };
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-$('detectBtn').onclick = async () => {
-  if (detecting) return;                   // the status poll re-enables the button; a second run would be refused anyway
-  detecting = true;
-  const msg = $('detectMsg'), btn = $('detectBtn'), bar = $('levelBar'), fill = $('levelFill');
-  msg.classList.remove('d-none');
-  btn.disabled = true;
-  setPreview('');                           // the camera is needed for the recording
-  cameraWait('loading');
-  msg.textContent = 'Starting the camera ...';
-  const finish = text => { detecting = false; btn.disabled = false; bar.classList.add('d-none'); previewKey = ''; syncCameraPreview(); if (text) msg.textContent = text; };
-  const r = await post('/api/audio/detect', {camera: $('camera').value, audio: $('audio').value, sr: +val('sr'), fec: val('fec'), codec: selectedCodec()});
-  if (!r.ok) return finish(r.data.error || 'measurement failed');
-  bar.classList.remove('d-none');
-  let s = {state: 'starting'};
-  try {
-    while (s.state === 'starting' || s.state === 'recording' || s.state === 'analysing') {
-      await sleep(120);
-      s = await (await fetch('/api/audio/detect/status')).json();
-      fill.style.width = Math.round(s.level * 100) + '%';
-      fill.style.background = s.level > 0.92 ? 'var(--bad)' : 'var(--ok)';
-      if (s.state === 'recording') $('preview').src = '/api/audio/detect/frame?t=' + Date.now();
-      msg.textContent = s.state === 'starting' ? 'Starting the camera ...'
-        : s.state === 'recording' ? 'Clap your hands 6 to 8 times, not in a steady rhythm: ' + s.left + ' s' : 'Measuring ...';
-    }
-  } catch (e) { return finish('Lost the connection to C3CAST.'); }
-  if (s.state === 'error') return finish(s.error || 'measurement failed');
-  finish();
-  if (!s.result.clear) { msg.textContent = 'No clear claps. Clap louder and keep your hands in view, then try again.'; return; }
-  const d = s.result.delay;
-  msg.innerHTML = '';
-  msg.append('Suggested delay: ' + (d > 0 ? '+' : '') + d + ' ms (' + (d > 0 ? 'sound arrives before the picture' : d < 0 ? 'sound arrives after the picture' : 'in sync') + '). ');
-  const apply = document.createElement('button');
-  apply.className = 'btn'; apply.type = 'button'; apply.textContent = 'Apply';
-  apply.onclick = () => { changeDelay(Math.max(-500, Math.min(500, d))); msg.textContent = 'Applied. Fine-tune with the + and - buttons and check on a receiver.'; };
-  msg.append(apply);
-};
-
+$('obsInfoBtn').onclick = () => $('infoObs').classList.remove('d-none');
+$('obsInfoClose').onclick = () => $('infoObs').classList.add('d-none');
+$('infoObs').onclick = e => { if (e.target === $('infoObs')) $('infoObs').classList.add('d-none'); };
+$('obsCopy').onclick = () => { navigator.clipboard?.writeText($('obsUrl').textContent); $('obsCopy').textContent = 'Copied'; setTimeout(() => $('obsCopy').textContent = 'Copy', 1500); };
 async function loadAudio() {
   const a = await (await fetch('/api/audio')).json();
   const c = cameras.find(c => c.name === $('camera').value);
@@ -559,38 +507,25 @@ function showCameraInfo() {
 
 function showPreview() {
   clearInterval(clockTimer);
-  $('videoPreview').pause();
-  $('videoPreview').removeAttribute('src');
-  $('videoPreview').load();
-  $('videoPreview').classList.toggle('d-none', !isVideo());
-  $('videoBox').classList.toggle('d-none', !isVideo());
   previewKey = '';
   $('preview').removeAttribute('src');      // closes a running camera stream
+  obsListen(isObs());
   $('previewMsg').textContent = '';
   if (!isCamera()) cameraWait('off');
   $('onair').classList.add('d-none');
-  $('screenTag').classList.toggle('d-none', isCamera());
-  $('preview').classList.toggle('d-none', isVideo());
+  $('screenTag').classList.toggle('d-none', isCamera() || isObs());
+  $('obsBox').classList.toggle('d-none', !isObs());
   $('cameraBox').classList.toggle('d-none', !isCamera());
-  $('reload').classList.toggle('d-none', isClock());
+  $('reload').classList.toggle('d-none', isClock() || isObs());
   $('pictureHelp').classList.toggle('d-none', val('source') !== 'picture');
   $('clockHelp').classList.toggle('d-none', !isClock());
-  if (isVideo()) {
-    const name = $('video').value;
-    const credit = {'Bunny.mp4': ['Big Buck Bunny excerpt — © 2008 Blender Foundation', 'https://peach.blender.org/about/'],
-                    'sintel_trailer.mp4': ['Sintel trailer — © Blender Foundation', 'https://durian.blender.org/sharing/']}[name];
-    $('videoCredit').replaceChildren();
-    if (credit) {
-      const link = document.createElement('a');
-      link.href = credit[1]; link.target = '_blank'; link.rel = 'noopener noreferrer';
-      link.textContent = credit[0];
-      $('videoCredit').append(link, ' · CC BY 3.0');
-    }
-    if (name) { $('videoPreview').src = '/videos/' + encodeURIComponent(name); showVideoInfo(); }
-    else $('previewMsg').textContent = 'No videos yet. Add a video to the videos folder, then press Reload.';
-  } else if (isClock()) {
+  if (isClock()) {
     const refresh = () => { $('preview').src = '/api/clock-preview.png?' + Date.now(); };   // drawn by the server: also while on air
     refresh(); clockTimer = setInterval(refresh, 2000);
+  } else if (isObs()) {
+    $('pictureLabel').textContent = '';
+    cameraWait('failed', 'Waiting for OBS: in OBS press Start Streaming.');
+    $('screenWait').classList.remove('failed');
   } else if (isCamera()) {
     camerasLoaded = false;
     cameraWait('loading');                  // listing the cameras takes a second or two: no empty box, no broken icon
@@ -611,17 +546,16 @@ async function updatePlan() {
   $('levelVal').textContent = $('level').value;
   updateButtons();
   const codec = selectedCodec();
-  $('vvcNote').textContent = isVideo() ? 'Movie test profile: 640×360 · 24 fps · video up to 300 kb/s'
-    : 'CPU encoding · slower startup';
-  const p = await (await fetch(`/api/plan?sr=${val('sr')}&fec=${encodeURIComponent(val('fec'))}&source=${val('source')}&codec=${codec}`)).json();
+  const p = await (await fetch(`/api/plan?sr=${val('sr')}&fec=${encodeURIComponent(val('fec'))}&source=${val('source')}&codec=${codec}&picture=${encodeURIComponent($('picture').value)}`)).json();
   if (codec !== selectedCodec()) return;
   $('pCap').textContent = `${p.capacity_kbps} kb/s`;
   $('pMux').textContent = `${p.mux_kbps} kb/s`;
   $('pCodec').textContent = `${p.codec} · ${p.encoder}`;
+  $('codecNote').textContent = [p.encoder === 'GPU' ? 'Hardware encoding (GPU)' : 'Software encoding (CPU)', CODEC_NOTES[codec]].filter(Boolean).join(' · ');
   $('pSize').textContent = `${p.size} · ${p.fps}`;
   $('pVideo').textContent = `${p.video_kbps} kb/s`;
   $('pAudio').textContent = `${p.audio} ${p.audio_kbps}k ${p.channels === 1 ? 'mono' : 'stereo'}`;
-  $('pAudio').title = 'sound: ' + (isClock() ? 'clock tones' : isCamera() ? 'camera microphone' : isVideo() ? 'video soundtrack, or silence when absent' : 'test melody');
+  $('pAudio').title = 'sound: ' + (isClock() ? 'clock tones' : isCamera() ? 'camera microphone' : isObs() ? 'OBS sound' : 'test melody');
 }
 
 let lastState = 'idle';
@@ -632,7 +566,7 @@ function updateButtons(state) {
   if (state !== undefined) lastState = state;
   busy = lastState === 'starting' || lastState === 'transmitting' || lastState === 'stopping';
   if (wasBusy && !busy) resetLevel();
-  const noSource = isClock() ? false : isCamera() ? !$('camera').value : isVideo() ? !$('video').value : !$('picture').value;
+  const noSource = isClock() ? false : isObs() ? !obsConnected : isCamera() ? !$('camera').value : !$('picture').value;
   const toggle = $('toggle');             // one button: Start when idle, Stop while starting or on air
   if (busy) {
     $('toggleText').textContent = lastState === 'stopping' ? 'Stopping...' : 'Stop';
@@ -647,16 +581,70 @@ function updateButtons(state) {
   }
   $('recheck').disabled = busy || flashing;
   $('flashBtn').disabled = busy || flashing;
-  const silent = $('audio').value === 'none';           // no sound: nothing to delay or detect
-  document.querySelectorAll('input[name=sr], input[name=fec], input[name=source], #level, #limitsBtn, #picture, #picPrev, #picNext, #camera, #audio, #delayDec, #delayInc, #detectBtn, #reload, #freq, #vvc').forEach(e => e.disabled = busy || (silent && ['delayDec', 'delayInc', 'detectBtn'].includes(e.id)));
+  const silent = $('audio').value === 'none';           // no sound: nothing to delay
+  document.querySelectorAll('input[name=sr], input[name=fec], input[name=source], #level, #limitsBtn, #picture, #picPrev, #picNext, #camera, #audio, #delaySlider, #reload, #freq, input[name=codec]').forEach(e => e.disabled = busy || (silent && e.id === 'delaySlider'));
   window.QO_LOCKED = busy || flashing;
-  $('video').disabled = busy;
-  if (isVideo() && busy) $('videoPreview').pause();
 }
 
 function resetLevel() {
   $('level').value = levelMin;
   $('levelVal').textContent = String(levelMin);
+}
+
+// ---- the two live graphs and the event list under Telemetry
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+function drawChart(canvas, values, {max, marks, color, warnBelow, warnAbove}) {
+  const dpr = window.devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!w || !h) return;
+  canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+  const g = canvas.getContext('2d'); g.scale(dpr, dpr); g.clearRect(0, 0, w, h);
+  const X = i => 4 + i * (w - 8) / Math.max(1, 89), Y = v => h - 3 - Math.min(1, Math.max(0, v / max)) * (h - 8);
+  g.font = '10px ' + css('--mono'); g.textBaseline = 'bottom';
+  for (const [v, label, c] of marks) {                    // reference lines
+    g.strokeStyle = c; g.setLineDash([4, 4]); g.beginPath(); g.moveTo(0, Y(v)); g.lineTo(w, Y(v)); g.stroke();
+    g.fillStyle = c; g.fillText(label, 4, Y(v) - 1);
+  }
+  g.setLineDash([]);
+  const start = 90 - values.length;                       // newest value at the right edge
+  const bad = v => (warnBelow !== undefined && v[0] < warnBelow) || (warnAbove !== undefined && v[0] > warnAbove);
+  if (values[0]?.length === 2) {                          // a band: lowest .. highest
+    values.forEach((v, i) => {
+      if (v[0] === null) return;
+      g.fillStyle = bad(v) ? css('--amber') : color; g.fillRect(X(start + i) - 1.5, Y(v[1]), 3, Math.max(2, Y(v[0]) - Y(v[1])));
+    });
+  } else {                                                // a line
+    g.strokeStyle = color; g.lineWidth = 2; g.beginPath(); let open = false;
+    values.forEach((v, i) => {
+      if (v[0] === null) { open = false; return; }
+      open ? g.lineTo(X(start + i), Y(v[0])) : g.moveTo(X(start + i), Y(v[0])); open = true;
+    });
+    g.stroke();
+  }
+}
+const ICON = {ok: '\u2713', warn: '\u26A0', bad: '\u2716', info: '\u25B6'};
+function showDiagnostics(s) {
+  const any = s.chart.length || s.events.length;
+  $('diag').classList.toggle('d-none', !any);
+  if (!any) return;
+  const last = s.chart[s.chart.length - 1];
+  const bands = s.chart.map(p => [p[0], p[1]]), pads = s.chart.map(p => [p[2]]);
+  const topBuf = Math.max(3500, ...s.chart.map(p => p[1] * 1.15));
+  const topPad = Math.max(25, ...s.chart.map(p => (p[2] || 0) * 1.2));
+  drawChart($('bufChart'), bands, {max: topBuf, color: css('--ok'), warnBelow: 300,
+                                   marks: [[300, 'low', css('--bad')]]});
+  drawChart($('padChart'), pads, {max: topPad, color: css('--amber'),
+                                  marks: [[5, 'normal 5 %', css('--dim')], [12, 'warning 12 %', css('--bad')]]});
+  $('bufNow').textContent = last && last[0] !== null ? `${last[0]}..${last[1]} pairs` : '';
+  $('padNow').textContent = last && last[2] !== null ? `${last[2]} %` : '';
+  const box = $('events'), atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 8;
+  box.replaceChildren(...s.events.map(e => {
+    const row = document.createElement('div'); row.className = 'ev msg-' + e.level;
+    const t = document.createElement('span'); t.className = 'ev-t'; t.textContent = e.time;
+    const i = document.createElement('span'); i.className = 'ev-i'; i.textContent = ICON[e.level] || '';
+    const x = document.createElement('span'); x.textContent = e.text;
+    row.append(t, i, x); return row;
+  }));
+  if (atEnd) box.scrollTop = box.scrollHeight;
 }
 
 async function poll() {
@@ -665,6 +653,8 @@ async function poll() {
     const txSignal = s.state === 'transmitting' && s.settings ? {
       centerMhz: Number(s.settings.freq) + band.offset_mhz, sr: Number(s.settings.sr) / 1000
     } : null;
+    if (s.local !== Boolean(window.c3Local)) showMode(s.local);
+    document.querySelectorAll('input[name=mode]').forEach(e => { e.disabled = !['idle', 'error'].includes(s.state); });
     window.batcSetTransmit?.(txSignal);
     if (!txSignal) monitoredTransmission = null;
     else {
@@ -672,6 +662,7 @@ async function poll() {
       if (key !== monitoredTransmission && window.c3MonitorTransmit?.(txSignal)) monitoredTransmission = key;
     }
     flashing = s.flashing;
+    syncObs(s.obs);
     const [cls, text] = s.flashing ? ['warn', 'flashing'] : (CHIP[s.state] || ['', s.state]);
     chip('state', cls, text);
     $('elapsed').textContent = hms(s.elapsed);
@@ -692,8 +683,15 @@ async function poll() {
     const log = $('log'), atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 8;
     log.textContent = s.log.join('\n');
     if (atEnd) log.scrollTop = log.scrollHeight;
-    $('error').classList.toggle('d-none', !s.error);
-    $('error').textContent = s.error;
+    $('msgs').replaceChildren(...s.messages.map(m => {
+      const d = document.createElement('div');
+      d.className = 'msg-' + m.level;
+      d.textContent = m.text;
+      return d;
+    }));
+    $('error').classList.toggle('d-none', !clientError);
+    $('error').textContent = clientError;
+    showDiagnostics(s);
     updateButtons(s.state);
     syncCameraPreview();
   } catch (e) { chip('state', 'bad', 'server offline'); }
@@ -707,19 +705,21 @@ const startStop = async () => {
     poll(); return;
   }
   if (isCamera()) setPreview('');           // free the camera before the transmission opens it
-  const r = await post('/api/start', {source: val('source'), codec: selectedCodec(), picture: $('picture').value, video: $('video').value, camera: $('camera').value, audio: $('audio').value, delay: audioDelay,
+  const r = await post('/api/start', {source: val('source'), codec: selectedCodec(), picture: $('picture').value, camera: $('camera').value, audio: $('audio').value, delay: audioDelay,
                                        sr: +val('sr'), fec: val('fec'), level: +$('level').value, freq: $('freq').value});
-  if (!r.ok) { $('error').classList.remove('d-none'); $('error').textContent = r.data.error || 'start failed'; }
+  clientError = r.ok ? '' : (r.data.error || 'start failed');
+  $('error').classList.toggle('d-none', !clientError);
+  $('error').textContent = clientError;
   poll();
 };
 $('toggle').onclick = () => {
-  if (!busy && selectedCodec() === 'h266') { $('askVvc').classList.remove('d-none'); return; }   // H.266: ask first
+  if (!busy && selectedCodec() === 'av1') { $('askVvc').classList.remove('d-none'); return; }   // few receivers decode AV1: ask first
   startStop();
 };
 $('vvcGo').onclick = () => { $('askVvc').classList.add('d-none'); startStop(); };
 $('vvcCancel').onclick = () => $('askVvc').classList.add('d-none');
 $('askVvc').onclick = e => { if (e.target === $('askVvc')) $('askVvc').classList.add('d-none'); };
-$('reload').onclick = () => isCamera() ? loadCameras() : isVideo() ? loadVideos() : loadPictures();
+$('reload').onclick = () => isCamera() ? loadCameras() : loadPictures();
 $('camera').onchange = () => { loadAudio().then(showCameraInfo); };
 function dimDelay() { $('delayRow').style.opacity = $('audio').value === 'none' ? '.45' : ''; }
 $('audio').onchange = () => { showCameraInfo(); loadDelay(); updateButtons(); dimDelay(); };
@@ -786,7 +786,7 @@ $('limSave').onclick = async () => {
 };
 document.querySelectorAll('input[name=sr], input[name=fec]').forEach(e => e.onchange = updatePlan);
 document.querySelectorAll('input[name=sr]').forEach(e => e.addEventListener('change', freqChanged));
-document.querySelectorAll('input[name=source]').forEach(e => e.onchange = () => isVideo() ? loadVideos() : showPreview());
+document.querySelectorAll('input[name=source]').forEach(e => e.onchange = () => showPreview());
 
 // ---- flash firmware: pick a port, confirm twice, watch esptool
 let flashArm = 0, flashPoll = null;
@@ -827,17 +827,6 @@ async function flashShow() {
     toast('Flashing failed', 'bad', s.error);
   }
 }
-
-fetch('/api/player').then(r => r.json()).then(p => { if (p.available) $('playerBtn').classList.remove('d-none'); }).catch(() => {});
-$('playerBtn').onclick = async () => {
-  const r = await post('/api/player/open');
-  if (r.ok) {
-    toast(r.data.already ? 'The player is already open' : 'H.266 Player started', 'ok');
-    setTimeout(() => $('toast').classList.add('d-none'), 2500);      // this notice goes away by itself
-  } else {
-    toast('Cannot start the player', 'bad', r.data.error);
-  }
-};
 
 function toast(text, kind, detail) {
   const t = $('toast');
@@ -916,7 +905,7 @@ $('freq').addEventListener('input', freqChanged);
 $('freq').addEventListener('change', () => { if (Number.isFinite(freqMHz())) $('freq').value = freqMHz().toFixed(3); freqChanged(); });
 setInterval(updateHint, 1500);
 
-loadBandplan(); checkBoard(); loadPictures(); loadVideos(); updatePlan(); poll(); setInterval(poll, 1000);
+loadBandplan(); checkBoard(); loadPictures(); updatePlan(); poll(); setInterval(poll, 1000);
 
 </script>
 <script src="/static/window-session.js?v={{ app_version }}"></script>

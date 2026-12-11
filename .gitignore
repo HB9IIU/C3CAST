@@ -85,3 +85,5 @@ dist/
 /docs/output_level_plot.html
 /docs/C3CAST-promo.png
 /docs/RELEASE_CHECKLIST.md
+
+.claude/settings.local.json

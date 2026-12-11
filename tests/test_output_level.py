@@ -121,8 +121,8 @@ const $ = id => {
 };
 let levelMin = 15;
 let busy = false, lastState = 'idle', board = true, flashing = false, freqOk = true, setupReady = true;
-let videoMode = false;
-const isClock = () => !videoMode, isCamera = () => false, isVideo = () => videoMode;
+let pictureMode = false;
+const isClock = () => !pictureMode, isCamera = () => false, isObs = () => false;
 const document = {querySelectorAll: () => []}, window = {};
 '''
         checks = r'''
@@ -139,12 +139,12 @@ for (const ending of ['idle', 'error']) {
     assert.equal($('toggle').disabled, false);
   }
 }
-videoMode = true;
+pictureMode = true;
 $('level').value = '10';
-$('video').value = '';
+$('picture').value = '';
 updateButtons('idle');
-assert.equal($('toggle').disabled, true); // Empty video folder cannot start.
-$('video').value = 'sample.mp4';
+assert.equal($('toggle').disabled, true); // Empty picture folder cannot start.
+$('picture').value = 'sample.png';
 updateButtons('idle');
 assert.equal($('toggle').disabled, false);
 '''

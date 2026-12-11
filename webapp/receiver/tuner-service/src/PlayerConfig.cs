@@ -25,7 +25,7 @@ namespace QocastPlayer
     {
         public const string FileName = "player.json";
 
-        public string receiver_type = "auto";   // "auto", "minitiouner" or "picotuner"
+        public string receiver_type = "auto";   // "auto", "minitiouner", "picotuner" or "picotuner_eth"
         public long lnb_offset_khz = 9750000;
         public string rf_input = "A";           // "A" or "B"
         public string lnb_power = "off";        // "off", "vertical" or "horizontal"
@@ -72,7 +72,7 @@ namespace QocastPlayer
                     errors.Add("unknown entry \"" + property.Name + "\"");
             }
 
-            config.receiver_type = ReadChoice(root, "receiver_type", config.receiver_type, errors, "auto", "minitiouner", "picotuner");
+            config.receiver_type = ReadChoice(root, "receiver_type", config.receiver_type, errors, "auto", "minitiouner", "picotuner", "picotuner_eth");
             config.lnb_offset_khz = ReadLong(root, "lnb_offset_khz", config.lnb_offset_khz, 0, 100000000, errors);
             config.rf_input = ReadChoice(root, "rf_input", config.rf_input, errors, "A", "B");
             config.lnb_power = ReadChoice(root, "lnb_power", config.lnb_power, errors, "off", "vertical", "horizontal");

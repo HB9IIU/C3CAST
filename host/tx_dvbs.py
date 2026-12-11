@@ -481,7 +481,7 @@ def main(argv=None):
             else:
                 time.sleep(0.0005)
             if time.time() - t_rep > 2:
-                print(f"  ESP buffer {fmin}..{fmax} pairs, TS packets: {src.pkts} from the source, {src.nulls} null")
+                print(f"  ESP buffer {fmin}..{fmax} pairs, TS packets: {src.pkts} from the source, {src.nulls} null, underruns {link.under}")
                 fmin, fmax, t_rep = 10 ** 9, 0, time.time()
     except KeyboardInterrupt:
         pass

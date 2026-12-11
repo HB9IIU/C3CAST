@@ -1,5 +1,18 @@
 # Integrated receivers
 
+## Current receiver update
+
+The two panels now include the QOCAST AV1 transport-stream converter (ported from
+DH1RK's OpenTuner work, GPL-3.0-or-later), PicoTuner Ethernet discovery in
+WinterHill mode, and MiniTiouner Pro 2 dual-channel assignment. C3CAST keeps its
+own worker lifecycle, USB access checks and dynamically assigned local ports.
+The Ethernet and Pro 2 paths require physical hardware verification. AV1 uses a
+separate development FFmpeg at `tools/ffmpeg-av1/ffmpeg.exe` because C3CAST's
+original FFmpeg lacks a working software AV1 decoder. Do not distribute that
+binary until its exact corresponding sources, build configuration and notices
+are collected and audited. Portable builds intentionally stop until that work
+is complete. The old external H.266 player is no longer packaged or launched.
+
 The existing transmit console is retained. RX 1 and RX 2 sit beneath it, before
 Telemetry. They work without an ESP32 connected and independently of TX.
 
@@ -52,10 +65,10 @@ source, or `receivers/` beside the portable EXE. MiniTiouners are pinned by seri
 Two PicoTuner channels share RX 1's service, with separate UDP destinations.
 
 MiniTiouner/PicoTuner -> headless C# tuner service -> loopback UDP MPEG-TS.
-RTL-SDR -> rtl_iq -> datvrx -> MPEG-TS. Both feed C3CAST's own ffmpeg (tools/ffmpeg,
-the one that also transmits) which decodes H.264/H.265/H.266 and transcodes to H.264/AAC fragmented MP4 for MSE.
+RTL-SDR -> rtl_iq -> datvrx -> MPEG-TS. C3CAST's FFmpeg decodes H.264/H.265/H.266;
+AV1 is converted and decoded using the separate development FFmpeg noted above. Both
+paths transcode to H.264/AAC fragmented MP4 for MSE.
 Closing C3CAST closes the workers' parent pipes; servers clean up their children.
-The original optional external H.266 Player remains available as before.
 
 ## Verification and remaining work
 

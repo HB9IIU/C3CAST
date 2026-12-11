@@ -39,6 +39,14 @@ namespace QocastPlayer.Receiver
         // last accepted request, re-applied after the tuner is plugged in again
         private TuneRequest _lastRequest;
 
+        // a PicoTuner on the network: its two channels, used instead of a USB session
+        private PicoEthernetReceiver _net1, _net2;
+        private UdpTsSender _netUdp1, _netUdp2;
+        private volatile bool _netLocked1, _netLocked2;
+        private TunerStatus _netStatus2;
+
+        public bool IsNetwork { get { return _config.receiver_type == "picotuner_eth"; } }
+
         private ReceiverState _state = ReceiverState.Disconnected;
         private TunerStatus _lastStatus;
 
@@ -80,10 +88,10 @@ namespace QocastPlayer.Receiver
 
         public bool Connected
         {
-            get { lock (_lock) return _session != null; }
+            get { lock (_lock) return _net1 != null || _session != null; }
         }
 
-        // ---- second channel: only a PicoTuner has one (two demodulators, two streams) ----
+        // ---- second channel: a PicoTuner (USB or network) or a MiniTiouner Pro 2 ----
         // The Player stays the only owner of the USB device: channel 2's stream goes out by UDP on this
         // computer, to a second player window (Player 2) that tunes it through the same API ("tuner": 2).
 
@@ -98,12 +106,25 @@ namespace QocastPlayer.Receiver
 
         public bool SecondChannel
         {
-            get { lock (_lock) return _session != null && _session.IsPico; }
+            get { lock (_lock) return _net2 != null || (_session != null && _session.HasSecond); }
         }
 
         public bool Tuner2Locked
         {
-            get { lock (_lock) return _session != null && _session.Locked2; }
+            get { lock (_lock) return _net2 != null ? _netLocked2 : _session != null && _session.Locked2; }
+        }
+
+        public double? Tuner2Mer
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    if (_net2 != null)
+                        return _netStatus2 == null ? (double?)null : Convert.ToDouble(_netStatus2.T1P2_mer) / 10;
+                    return _lastStatus == null ? (double?)null : Convert.ToDouble(_lastStatus.T2P1_mer) / 10;
+                }
+            }
         }
 
         public void Tune2(long rfKhz, long symbolRateKsps, bool direct = false)
@@ -122,7 +143,12 @@ namespace QocastPlayer.Receiver
             }
 
             Log.Information("Tune channel 2: {Rf} kHz (IF {If} kHz), {Sr} kS/s", rfKhz, ifKhz, symbolRateKsps);
-            if (session != null && session.IsPico)
+            if (_net2 != null)
+            {
+                _netLocked2 = false;
+                _net2.Tune(request.RfKhz, request.IfKhz, request.SymbolRateKsps);
+            }
+            else if (session != null && session.HasSecond)
                 session.Tune2(request);
         }
 
@@ -150,8 +176,96 @@ namespace QocastPlayer.Receiver
             // clearing it while it waits inside a packet would make it spin
             new Thread(_parser.worker_thread) { Name = "TS parser", IsBackground = true }.Start();
 
+            if (IsNetwork)
+            {
+                StartNetwork();
+                return;
+            }
+
             _supervisor = new Thread(SupervisorLoop) { Name = "Receiver", IsBackground = true };
             _supervisor.Start();
+        }
+
+        // QOCAST found the tuner and gives it as "<ip>-<base port>" in QOCAST_TUNER_SERIAL
+        private void StartNetwork()
+        {
+            string target = Environment.GetEnvironmentVariable("QOCAST_TUNER_SERIAL") ?? "";
+            string[] parts = target.Split('-');
+            if (parts.Length != 2 || !IPAddress.TryParse(parts[0], out IPAddress address) || !int.TryParse(parts[1], out int basePort))
+            {
+                Log.Error("Receiver: no network tuner address (\"{Target}\")", target);
+                return;
+            }
+            try
+            {
+                _netUdp1 = TsUdpPort > 0 ? new UdpTsSender(TsUdpPort) : null;
+                _netUdp2 = new UdpTsSender(Tuner2UdpPort);
+                _net1 = new PicoEthernetReceiver(parts[0], basePort, 1, NetworkStatus, NetworkStream);
+                _net2 = new PicoEthernetReceiver(parts[0], basePort, 2, NetworkStatus2, NetworkStream2);
+            }
+            catch (SocketException ex)
+            {
+                // the ports are taken: another program is receiving from this tuner
+                Log.Error("Receiver: network tuner ports not free: " + ex.Message);
+                _net1?.Dispose();
+                _net1 = null;
+                return;
+            }
+            HardwareName = "PicoTuner Ethernet";
+            Log.Information("Receiver: network PicoTuner at {Address}, base port {Port}", address, basePort);
+            SetState(ReceiverState.Waiting);
+        }
+
+        private void NetworkStatus(TunerStatus status, bool locked)
+        {
+            if (status != null)
+                status.T1P2_rf_input = 1;           // the tune command always says input A
+            lock (_lock)
+            {
+                _lastStatus = status;
+                if (!locked)
+                    _service = null;
+            }
+            if (locked && !_netLocked1)
+            {
+                Stream.Clear();
+                lock (_netUdp1 ?? _netUdp2)
+                    _netUdp1?.Reset();
+            }
+            _netLocked1 = locked;
+            SetState(status == null ? ReceiverState.Disconnected : locked ? ReceiverState.Locked : ReceiverState.Tuning);
+        }
+
+        private void NetworkStream(byte[] data)
+        {
+            if (!_netLocked1)
+                return;
+            CircularBuffer parserQueue = _parser.parser_ts_data_queue;
+            foreach (byte value in data)
+            {
+                Stream.Enqueue(value);
+                parserQueue.Enqueue(value);
+            }
+            if (_netUdp1 != null)
+                lock (_netUdp1)
+                    _netUdp1.Feed(data, data.Length);
+        }
+
+        private void NetworkStatus2(TunerStatus status, bool locked)
+        {
+            lock (_lock)
+                _netStatus2 = status;
+            if (locked && !_netLocked2)
+                lock (_netUdp2)
+                    _netUdp2.Reset();
+            _netLocked2 = locked;
+        }
+
+        private void NetworkStream2(byte[] data)
+        {
+            if (_netLocked2)
+                lock (_netUdp2)
+                    _netUdp2.Feed(data, data.Length);
         }
 
         // RF frequency as QOCAST sends it; the LNB offset from player.json is taken off here.
@@ -184,7 +298,16 @@ namespace QocastPlayer.Receiver
             }
 
             Log.Information("Tune {Rf} kHz (IF {If} kHz), {Sr} kS/s", rfKhz, ifKhz, symbolRateKsps);
-            if (session != null)
+            if (_net1 != null)
+            {
+                _netLocked1 = false;
+                Stream.Clear();
+                lock (_lock)
+                    _service = null;
+                SetState(ReceiverState.Tuning);
+                _net1.Tune(request.RfKhz, request.IfKhz, request.SymbolRateKsps);
+            }
+            else if (session != null)
                 session.Tune(request);
         }
 
@@ -193,6 +316,8 @@ namespace QocastPlayer.Receiver
             _stopEvent.Set();
             if (_supervisor != null && !_supervisor.Join(ThreadStopMs * 3))
                 Log.Warning("Receiver: supervisor did not stop in time");
+            _net1?.Dispose();
+            _net2?.Dispose();
         }
 
         private void SupervisorLoop()
@@ -219,7 +344,7 @@ namespace QocastPlayer.Receiver
                 SetState(resume == null ? ReceiverState.Waiting : ReceiverState.Tuning);
                 if (resume != null)
                     session.Tune(resume);
-                if (resume2 != null && session.IsPico)
+                if (resume2 != null && session.HasSecond)
                     session.Tune2(resume2);
 
                 // until the tuner is lost or the player closes
@@ -286,16 +411,20 @@ namespace QocastPlayer.Receiver
             private readonly AutoResetEvent _ts2Wake = new AutoResetEvent(false);
 
             public bool IsPico { get { return _hardware is PicoTunerInterface; } }
+            // channel 2: a PicoTuner, or a MiniTiouner Pro 2 whose second stream port was opened
+            private readonly bool _hasTs2;
+            public bool HasSecond { get { return IsPico || _hasTs2; } }
             public bool Locked2 { get { return _locked2; } }
 
             public string HardwareName { get; }
             public WaitHandle Lost { get { return _lost; } }
 
-            private Session(ReceiverService owner, MTHardwareInterface hardware, string name)
+            private Session(ReceiverService owner, MTHardwareInterface hardware, string name, bool hasTs2)
             {
                 _owner = owner;
                 _hardware = hardware;
                 HardwareName = name;
+                _hasTs2 = hasTs2;
 
                 _nim = new NimThread(_configQueue, hardware, OnNimStatus, () => _lost.Set());
                 _nimThread = new Thread(_nim.worker_thread) { Name = "Nim", IsBackground = true };
@@ -367,8 +496,19 @@ namespace QocastPlayer.Receiver
                     }
 
                     Log.Information("Receiver: opening " + name + " (i2c " + i2c_port + ", ts " + ts_port + ")");
-                    // second stream port (tuner 2) is not opened: the player uses tuner 1 only
-                    err = hardware.hw_init(i2c_port, ts_port, 99);
+                    // second stream port (tuner 2): only a MiniTiouner Pro 2 opens it (channel 2); any other tuner uses tuner 1 only
+                    uint ts2_port = 99;
+                    if (attempt == Attempt.MiniTiouner && name == "Minitiouner Pro 2" && ts_port2 != 99)
+                        ts2_port = ts_port2;
+                    err = hardware.hw_init(i2c_port, ts_port, ts2_port);
+                    if (err != 0 && ts2_port != 99)
+                    {
+                        // the second port would not open: as before, channel 1 alone
+                        Log.Warning("Receiver: second stream port did not open, channel 1 only");
+                        hardware.hw_close();
+                        ts2_port = 99;
+                        err = hardware.hw_init(i2c_port, ts_port, 99);
+                    }
                     if (err != 0)
                     {
                         if (attempt != Attempt.PicoTuner)       // PicoTuner: "not plugged in" ends here too
@@ -377,7 +517,7 @@ namespace QocastPlayer.Receiver
                         return null;
                     }
 
-                    return new Session(owner, hardware, name);
+                    return new Session(owner, hardware, name, ts2_port != 99);
                 }
                 catch (Exception ex)
                 {
@@ -436,8 +576,9 @@ namespace QocastPlayer.Receiver
                     symbol_rate = request.SymbolRateKsps,
                     rf_input = inputB ? nim.NIM_INPUT_BOTTOM : nim.NIM_INPUT_TOP,
                     tone_22kHz_P1 = config.tone_22khz,
-                    lnba_psu = 0,
-                    lnbb_psu = psu
+                    // PicoTuner: one LNB voltage, driven by "B"; a Pro 2: the supply of the chosen input, as channel 1
+                    lnba_psu = IsPico || inputB ? (byte)0 : psu,
+                    lnbb_psu = IsPico || inputB ? psu : (byte)0
                 };
 
                 lock (_ts2Wake)

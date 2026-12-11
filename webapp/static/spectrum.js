@@ -106,8 +106,8 @@
     context.beginPath();
     inside.forEach((point, index) => index ? context.lineTo(...point) : context.moveTo(...point));
     context.strokeStyle = '#ff3b3b'; context.lineWidth = 2; context.stroke();
-    let text = 'TX', color = BAD;
-    if (beaconPlateau !== null) {
+    let text = window.c3Local ? 'TX · simulated' : 'TX', color = BAD;
+    if (beaconPlateau !== null && !window.c3Local) {
       const bin = mhz => Math.round((mhz - START_MHZ) * (frame.length - 1) / (END_MHZ - START_MHZ));
       const samples = Array.from(frame.slice(Math.max(0, bin(transmit.centerMhz - half * .8)),
         Math.min(frame.length, bin(transmit.centerMhz + half * .8) + 1))).sort((a, b) => a - b);
@@ -227,9 +227,9 @@
       const halfMhz = sr * 1.35 / 1000 / 2;
       const left = frequencyX(selectedCenter - halfMhz);
       const right = frequencyX(selectedCenter + halfMhz);
-      context.fillStyle = 'rgba(240, 165, 44, .22)';
+      context.fillStyle = 'rgba(255, 90, 40, .30)';           // QOCAST's red-orange: it must not blend into the amber trace
       context.fillRect(left, top, right - left, plotHeight);
-      context.strokeStyle = 'rgba(240, 165, 44, .85)';
+      context.strokeStyle = 'rgba(255, 120, 70, .75)';
       context.lineWidth = 1;
       context.strokeRect(left + .5, top + .5, right - left - 1, plotHeight - 1);
     }
@@ -240,6 +240,20 @@
       context.font = `11px ${FONT}`;
       context.fillText('waiting for BATC spectrum data', width / 2, height / 2 - 8);
       return;
+    }
+
+    // Local mode: nothing of ours is on the satellite, so our signal is drawn in, as high as the output level.
+    if (window.c3Local && transmit) {
+      const copy = Uint16Array.from(frame);
+      const level = Math.min(1, Number(document.getElementById('level')?.value || 0) / 250);
+      const ceiling = displayCeiling ?? DISPLAY_CEILING;
+      const height = (DISPLAY_FLOOR + (ceiling - DISPLAY_FLOOR) * (.35 + .45 * level)) * 65535;
+      const bin = mhz => Math.round((mhz - START_MHZ) * (copy.length - 1) / (END_MHZ - START_MHZ));
+      const half = transmit.sr * 1.35 / 2000;
+      for (let i = Math.max(0, bin(transmit.centerMhz - half)); i <= Math.min(copy.length - 1, bin(transmit.centerMhz + half)); i += 1) {
+        copy[i] = Math.max(copy[i], height);
+      }
+      frame = copy;
     }
 
     const points = [];
@@ -365,8 +379,11 @@
     const y = event.clientY - rectangle.top;
     if (y < canvas.clientHeight - 44) {
       const frequency = START_MHZ + x * (END_MHZ - START_MHZ) / canvas.clientWidth;
-      const signal = window.DatvSignalFinder.findSignal(latestFrame, frequency);
+      // Local mode: only our own transmitter can be heard, and it is not in the real spectrum.
+      const own = window.c3Local && transmit && Math.abs(frequency - transmit.centerMhz) <= transmit.sr * 1.35 / 2000;
+      const signal = window.c3Local ? (own ? transmit : null) : window.DatvSignalFinder.findSignal(latestFrame, frequency);
       const message = document.getElementById('rxSpectrumMessage');
+      if (window.c3Local && !signal) { message.textContent = ''; window.c3LocalOnly?.(); return; }
       message.textContent = signal ? '' : latestFrame ? `No signal at ${frequency.toFixed(3)} MHz` : 'Waiting for spectrum data';
       if (signal && window.c3TuneReceiver) window.c3TuneReceiver(signal);
       return;
