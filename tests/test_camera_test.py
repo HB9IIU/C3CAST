@@ -79,6 +79,28 @@ class SpareRoom(unittest.TestCase):
             self.assertEqual(ct.remembered_boost("h265", 500, "3/4", "obs"), 1.0)
             self.assertIsNone(ct.remembered("h265", 500, "3/4", "obs"))
 
+    def test_only_the_clock_gets_the_sharper_picture(self):
+        calls = []
+
+        def fake(command_for, size, fps, mux, cancel, boost=1.0):
+            calls.append(boost)
+            return True, "OK", 25.0
+        real_trial, real_file = ct.trial, ct.FILE
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                ct.FILE = Path(d) / "camera_sizes.json"
+                ct.trial = fake
+                for source in ("camera", "obs", "clock"):
+                    calls.clear()
+                    t = ct.CameraTest()
+                    t.start("h265", 500, "3/4", None, source)
+                    t.thread.join(10)
+                    self.assertEqual(t.status()["state"], "done")
+                    self.assertEqual(len(calls) > 1, source == "clock", source)
+                    self.assertEqual(ct.remembered_boost("h265", 500, "3/4", source) > 1.0, source == "clock", source)
+        finally:
+            ct.trial, ct.FILE = real_trial, real_file
+
     def test_the_boost_raises_only_the_video_rate(self):
         plain = qo100_enc.source_settings("camera", 500, "3/4", "h265", None, "1280x720")
         more = qo100_enc.source_settings("camera", 500, "3/4", "h265", None, "1280x720", 1.1)

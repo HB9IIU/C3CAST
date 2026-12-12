@@ -296,7 +296,9 @@ class CameraTest:
                 self._step(i, state="ok" if ok else "fail", note=note)
                 if ok:
                     video = qo100_enc.source_settings(source, sr_ks, fec, codec, None, size)["video_bps"]
-                    boost = self._spare_room(video, size, mux, fps, command_for, alive, empty)
+                    # Only the clock: its picture never changes, so what the test sees is what goes on air. A camera or OBS picture can get
+                    # busier after the test, and a raised video rate would then overflow the channel.
+                    boost = self._spare_room(video, size, mux, fps, command_for, alive, empty) if source == "clock" else 1.0
                     if boost is None:                                  # stopped, or the source went away
                         break
                     remember(codec, sr_ks, fec, size, source, boost)

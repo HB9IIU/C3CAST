@@ -102,7 +102,7 @@
       <div class="pb" style="line-height:1.55">
         <p id="ctWhat" style="margin:0 0 .7rem;font-weight:600"></p>
         <p id="ctIntro" style="margin:0 0 .7rem">C3CAST now runs the real encoder on your <span id="ctSource">camera</span> for about 10 seconds per picture size, starting with the biggest.</p>
-        <p style="margin:0 0 .7rem;color:var(--dim)">A size passes when the computer keeps up (no lost pictures) and the stream fits the channel with a little room to spare. The first size that passes is remembered for this codec, symbol rate and FEC. If a lot of room is left over, the test then uses it for a sharper picture (more video data).</p>
+        <p style="margin:0 0 .7rem;color:var(--dim)">A size passes when the computer keeps up (no lost pictures) and the stream fits the channel with a little room to spare. The first size that passes is remembered for this codec, symbol rate and FEC.<span id="ctSpare"> If a lot of room is left over, the test then uses it for a sharper picture (more video data).</span></p>
         <div id="ctBar" class="progress busy" style="margin:0 0 .8rem"><i></i></div>
         <ul id="ctSteps" style="list-style:none;margin:0 0 .8rem;padding:0;font-family:var(--mono)"></ul>
         <p id="ctResult" style="margin:0 0 .9rem;font-weight:600"></p>
@@ -538,6 +538,7 @@ async function startTest() {
   testing = true;
   $('ctTitle').textContent = {obs: 'Testing this computer with OBS', clock: 'Testing this computer with the SBB clock'}[source] || 'Testing this computer with the camera';
   $('ctSource').textContent = {obs: 'OBS picture', clock: 'SBB clock picture'}[source] || 'camera';
+  $('ctSpare').classList.toggle('d-none', source !== 'clock');   // only the clock's picture never changes, so only it gets the sharper picture
   if (source === 'camera') setPreview('');           // the test needs the camera
   $('camTest').classList.remove('d-none');
   $('ctResult').textContent = 'Starting ...';
