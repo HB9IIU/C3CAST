@@ -230,7 +230,8 @@
 
     <section class="panel spectrum-panel">
       <div class="ph"><svg class="i"><use href="#i-wave"/></svg>Link<span class="grow"></span>
-        <span style="letter-spacing:.06em;text-transform:none;font-weight:400"><span id="hdrFreq">{{ freq }}</span> MHz &middot; DVB-S2 QPSK</span></div>
+        <span style="letter-spacing:.06em;text-transform:none;font-weight:400"><span id="hdrFreq">{{ freq }}</span> MHz &middot; DVB-S2 QPSK</span>
+        <span id="airBadge" class="chip d-none" style="margin-left:.8rem;color:var(--bad)"><i class="led" style="background:var(--bad);box-shadow:0 0 .6rem var(--bad)"></i>ON AIR</span></div>
       <div class="pb">
         <div class="field spectrum-field">
           <div class="lab">QO-100 wideband<span id="specChip" class="chip"><i class="led"></i><span id="specChipText">connecting</span></span></div>
@@ -709,6 +710,11 @@ function updateButtons(state) {
   if (state !== undefined) lastState = state;
   busy = lastState === 'starting' || lastState === 'transmitting' || lastState === 'stopping';
   if (wasBusy && !busy) resetLevel();
+  if (busy !== wasBusy) {                  // on air: the source panel steps aside and the spectrum gets the room
+    document.body.classList.toggle('on-air', busy);
+    $('airBadge').classList.toggle('d-none', !busy);
+    requestAnimationFrame(() => window.batcRedraw && window.batcRedraw());
+  }
   const noSource = isClock() ? false : isObs() ? !obsConnected : isCamera() ? !$('camera').value : !$('picture').value;
   const toggle = $('toggle');             // one button: Start when idle, Stop while starting or on air
   if (busy) {

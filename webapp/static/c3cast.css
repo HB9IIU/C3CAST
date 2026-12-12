@@ -31,6 +31,9 @@ a:hover { text-decoration: underline; }
 .spectrum-panel > .pb { display: flex; flex-direction: column; flex: 1; }
 .spectrum-field { display: flex; flex-direction: column; flex: 1; }
 .spectrum-plot { position: relative; flex: 1; min-height: 12rem; }
+body.on-air .overview-grid > .panel:first-child { display: none; }        /* on air the source panel is not needed ... */
+body.on-air .overview-grid .spectrum-panel { grid-column: 1 / -1; }       /* ... the spectrum takes the whole width and a taller plot */
+body.on-air .spectrum-plot { min-height: 24rem; }
 .spectrum-panel .spectrum { position: absolute; inset: 0; width: 100%; height: 100%; }
 .tx-panel { margin-top: .6rem; }
 .tx-format { font-weight: 400; letter-spacing: .05em; }

@@ -116,14 +116,15 @@ const assert = require('node:assert/strict');
 const elements = new Map();
 const $ = id => {
   if (!elements.has(id)) elements.set(id, {value: '50', disabled: false, textContent: '',
-    classList: {remove() {}}, setAttribute() {}});
+    classList: {remove() {}, toggle() {}}, setAttribute() {}});
   return elements.get(id);
 };
 let levelMin = 15, levelMax = 250;
 let busy = false, lastState = 'idle', board = true, flashing = false, freqOk = true, setupReady = true;
 let pictureMode = false, obsConnected = false;
 const isClock = () => !pictureMode, isCamera = () => false, isObs = () => false;
-const document = {querySelectorAll: () => []}, window = {};
+const document = {querySelectorAll: () => [], body: {classList: {toggle() {}}}}, window = {};
+const requestAnimationFrame = () => {};
 '''
         checks = r'''
 updateButtons('idle');
