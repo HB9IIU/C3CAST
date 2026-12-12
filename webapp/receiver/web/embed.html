@@ -17,6 +17,14 @@ html,body{margin:0;height:100%;background:#000;color:#e1e9ee;font:13px system-ui
 #top #loBox label{display:inline}
 #cal{background:#15232e;color:#e1e9ee;border:1px solid #2b4558;border-radius:8px;padding:3px 10px;font:inherit;cursor:pointer}
 #cal[hidden]{display:none}
+#calInfo{display:flex;flex-direction:column;gap:3px;min-width:200px;max-width:340px;flex:1 1 200px;font-size:12px}
+#calInfo[hidden]{display:none}
+#calText{color:#e1e9ee}
+#calInfo.bad #calText{color:#f5a623}
+#calInfo.ok #calText{color:#25c26e}
+#calTrack{display:block;height:6px;border-radius:3px;background:#15232e;border:1px solid #2b4558;overflow:hidden}
+#calInfo.done #calTrack{display:none}
+#calFill{display:block;height:100%;width:0;background:#25c26e;transition:width .4s linear}
 #cal:disabled{opacity:.5;cursor:default}
 #gain{width:90px}
 #gainVal{min-width:4.2em;color:#e1e9ee}
@@ -47,6 +55,7 @@ video.signal-lost{filter:brightness(.4)}
 <span id="rfBox"><label for="rfin">Input</label><select id="rfin" title="Which RF input of the receiver is used"><option value="A">Input A</option><option value="B">Input B</option></select></span></span>
 <span id="loBox" hidden><label for="lo">LNB offset</label><input id="lo" type="number" min="1000" max="20000" step="0.001" title="LNB oscillator in MHz (usually 9750)" aria-label="LNB oscillator, MHz"><span class="unit">MHz</span></span>
 <button id="cal" type="button" hidden title="Listen to the beacon a few times and work out the exact LNB offset of your LNB (about 1 minute)">Measure LNB</button>
+<span id="calInfo" hidden><span id="calText"></span><span id="calTrack"><span id="calFill"></span></span></span>
 <span id="gainBox" hidden><label for="gain">RF gain</label><input id="gain" type="range" min="0" max="28" step="1" value="22" aria-label="RF gain"><span id="gainVal"></span></span></div>
 <video id="video" playsinline></video>
 <div id="sound"><input id="volume" type="range" min="0" max="1" step="0.05" value="1" title="Volume" aria-label="Volume"><button id="mute" title="Mute / unmute" aria-label="Mute / unmute"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" fill="currentColor"/><g class="waves"><path d="M15.5 9a4 4 0 0 1 0 6"/><path d="M18 6.5a7.5 7.5 0 0 1 0 11"/></g><g class="cross"><path d="M16 9.5l5 5M21 9.5l-5 5" stroke="#ff6b6b"/></g></svg></button></div>
@@ -237,15 +246,31 @@ let calibrating=false;
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const median=values=>{const b=[...values].sort((x,y)=>x-y), m=b.length>>1;return b.length%2?b[m]:(b[m-1]+b[m])/2;};
 const hasOffset=s=>s&&s.locked&&typeof s.carrier_offset_hz==='number';
-async function readOffset(what){            // Hz, the middle of 5 readings; null when the beacon does not lock
- const before=info&&info.session;
- note('LNB: '+what+' - tuning the beacon...',4);
+let calTimer=null;
+function calShow(text,percent,kind){         // the line and the bar next to the button; kind: '' | 'ok' | 'bad'
+ const box=el('calInfo');clearTimeout(calTimer);
+ box.hidden=false;box.className=kind?kind+' done':'';
+ el('calText').textContent=text;
+ if(percent!=null)el('calFill').style.width=Math.max(0,Math.min(100,percent))+'%';
+ if(kind)calTimer=setTimeout(()=>{box.hidden=true;},20000);
+}
+async function readOffset(what,from,to){     // Hz, the middle of 5 readings; null when the beacon does not lock
+ const before=info&&info.session, span=to-from, t0=Date.now();
+ calShow('Tuning the beacon...',from);
  tune(BEACON);                               // runs as long as the stream: not awaited
- const end=Date.now()+45000;
- while(calibrating&&Date.now()<end&&!(info&&info.session!==before&&hasOffset(info))){await sleep(300);note('LNB: '+what+' - waiting for the beacon...',4);}
+ const end=t0+45000;
+ while(calibrating&&Date.now()<end&&!(info&&info.session!==before&&hasOffset(info))){
+  await sleep(300);
+  const waited=(Date.now()-t0)/45000;        // the wait fills the first half of this step, slowly
+  calShow('Waiting for the beacon...',from+span*0.5*(1-Math.exp(-4*waited)));
+ }
  if(!hasOffset(info)){if(info&&info.locked)throw Error('the receiver locked but does not report the carrier offset.');return null;}
  const readings=[];
- for(let i=0;i<5&&calibrating;i++){await sleep(1000);if(hasOffset(info))readings.push(info.carrier_offset_hz);note('LNB: '+what+' - measuring '+(i+1)+'/5',4);}
+ for(let i=0;i<5&&calibrating;i++){
+  calShow((what==='checking'?'Checking the new value':'Measuring')+' '+(i+1)+'/5',from+span*(0.5+0.1*i));
+  await sleep(1000);if(hasOffset(info))readings.push(info.carrier_offset_hz);
+ }
+ calShow(what==='checking'?'Checking the new value':'Measuring',to);
  return readings.length>=3?median(readings):null;
 }
 const postJson=async(path,body)=>{const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});if(!r.ok)throw Error(await r.text());return r.json();};
@@ -253,17 +278,19 @@ el('cal').onclick=async()=>{
  if(calibrating)return;
  calibrating=true;el('cal').disabled=true;
  const previous=live&&tuned&&Math.abs(tuned.centerMhz-BEACON.centerMhz)>0.01?tuned:null;
- let message;
+ let message,failed=false;
+ calShow('Starting...',0);
  try{
   const start=Number((await (await fetch('/devices',{cache:'no-store'})).json()).lnb_lo);
-  const first=await readOffset('measuring');
+  const first=await readOffset('measuring',0,40);
   if(first===null)throw Error('no beacon found. Check the dish, the LNB power and the input.');
   let best={lo:start,off:first};
   if(Math.abs(first)>=1000){                // under 1 kHz it is right already
+   let step=0;
    for(const sign of [1,-1]){
     const lo=Math.round((start+sign*first/1e6)*1e4)/1e4;
     await postJson('/lnb',{lo_mhz:lo});
-    const off=await readOffset('checking');
+    const off=await readOffset('checking',40+step*27,67+step*27);step++;
     if(off!==null&&Math.abs(off)<Math.abs(best.off))best={lo,off};
     if(off!==null&&Math.abs(off)<Math.max(1000,Math.abs(first)*0.3))break;      // close enough: the other sign is not needed
    }
@@ -271,10 +298,11 @@ el('cal').onclick=async()=>{
   }
   message=Math.abs(first)<1000?'LNB: already right, the beacon is '+(first/1000).toFixed(1)+' kHz off.'
    :'LNB offset set from '+start.toFixed(3)+' to '+best.lo.toFixed(3)+' MHz. The beacon was '+(first/1000).toFixed(1)+' kHz off, now '+(best.off/1000).toFixed(1)+' kHz.';
- }catch(e){message='LNB: '+e.message;}
+ }catch(e){message='LNB: '+e.message;failed=true;}
  calibrating=false;el('cal').disabled=false;
  shownDevices='';loadDevices();
  tune(previous||BEACON);
+ calShow(message,100,failed?'bad':'ok');
  note(message,15);
 };
 el('lo').onchange=async()=>{          // the LNB offset: used from the next tuning, so a change retunes
