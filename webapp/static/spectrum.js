@@ -120,7 +120,7 @@
     context.font = `bold 15px ${FONT}`; context.textAlign = 'center';
     const halfLabel = context.measureText(text).width / 2 + 4;
     const x = Math.max(halfLabel, Math.min(width - halfLabel, (left + right) / 2));
-    const y = Math.max(top + 53, peakY - 10); // Below both receiver labels.
+    const y = Math.max(top + 14, peakY - 10);
     context.strokeStyle = 'rgba(0, 0, 0, .85)'; context.lineWidth = 4;
     context.strokeText(text, x, y); context.fillStyle = color; context.fillText(text, x, y);
     context.restore();
@@ -249,9 +249,14 @@
       const ceiling = displayCeiling ?? DISPLAY_CEILING;
       const height = (DISPLAY_FLOOR + (ceiling - DISPLAY_FLOOR) * (.35 + .45 * level)) * 65535;
       const bin = mhz => Math.round((mhz - START_MHZ) * (copy.length - 1) / (END_MHZ - START_MHZ));
-      const half = transmit.sr * 1.35 / 2000;
+      // Like a real DVB-S2 signal: flat top, edges sloping down in a raised cosine (roll-off 0.35), a little live noise on the top.
+      const symbolHalf = transmit.sr / 2000, half = symbolHalf * 1.35, flat = symbolHalf * .65;
+      const noise = (ceiling - DISPLAY_FLOOR) * 65535 * .012;
       for (let i = Math.max(0, bin(transmit.centerMhz - half)); i <= Math.min(copy.length - 1, bin(transmit.centerMhz + half)); i += 1) {
-        copy[i] = Math.max(copy[i], height);
+        const offset = Math.abs(START_MHZ + i * (END_MHZ - START_MHZ) / (copy.length - 1) - transmit.centerMhz);
+        const shape = offset <= flat ? 1 : offset >= half ? 0 : .5 * (1 + Math.cos(Math.PI * (offset - flat) / (half - flat)));
+        const ripple = (Math.random() + Math.random() - 1) * noise * shape;
+        if (height > copy[i]) copy[i] = Math.max(0, Math.min(65535, copy[i] + (height - copy[i]) * shape + ripple));
       }
       frame = copy;
     }
@@ -310,10 +315,6 @@
         points.forEach((point, index) => index ? context.lineTo(...point) : context.moveTo(...point));
         context.stroke(); context.restore();
       }
-      context.font = `11px ${FONT}`; context.textAlign = 'left'; context.fillStyle = color;
-      const label = `RX ${number}${rx.callsign ? ' · '+rx.callsign : ''} · ${rx.state}`;
-      const x = Math.max(4, Math.min(left+4, width-context.measureText(label).width-4));
-      context.fillText(label, x, top+14+(number-1)*15);
     }
     if (transmit) drawTransmit(frame, points, beaconPlateau, bottom, top, frequencyX, width);
   }

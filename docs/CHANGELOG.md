@@ -4,6 +4,18 @@ The version lives in `webapp/version.py` (shown on the page, the setup page and 
 Version 1.0.0 is the first stable release. Subsequent features increment the minor
 version; fixes increment the patch version. Versions 0.1 to 0.4 were internal development versions.
 
+## 1.1.0 (in preparation)
+- **OBS as a source** - OBS Studio streams over SRT to `srt://127.0.0.1:9001`; a permanent listener shows a live preview and feeds the encoder, so OBS may stay on before and after a transmission. An **i** button explains the setup.
+- **Test my computer** (camera, OBS and SBB clock) - runs the real encoder for about 10 seconds per picture size, biggest first, without going on air, and remembers the biggest size that keeps up and fits the channel for each codec, symbol rate and FEC. A **Size table** link shows the sizes.
+- **Codec selector** - H.264, H.265, H.266 and AV1, with one picture-size table for all of them (the AV1 size limit is gone). The H.266 warning and popup, the VVC logo and the AV1 confirmation are removed.
+- **USB camera** - live **Zoom** (1 to 4 times, remembered per camera, also on air); an audio-delay slider (-3000 to +3000 ms) replaces the clap-test detection; the marquee reads "Transmitted with C3CAST Version x.y.z (GitHub HB9IIU)" and its band reaches the last picture row.
+- **Still pictures** - a picture is never enlarged and always sits on a 16:9 canvas; AV1 stills use the normal size table; **music** from the new `sounds` folder in random order (or the test melody, or no sound).
+- **Local mode** - Satellite | Local: practise at home, the receivers hear your own transmitter; the simulated TX slot on the spectrum has a realistic shape.
+- **Remembered settings** - source, symbol rate, FEC, codec, level, picture and camera are saved at Start; the level no longer resets to the minimum.
+- **Plain-language message box**, buffer and padding graphs and an event list while on air; one receiver panel when only one tuner is found; larger centred receiver messages.
+- **Help page** with the pinout of the XIAO ESP32-C3 (PTT output on D10, RF output on the U.FL); the receiver labels on the spectrum are gone.
+- **New ffmpeg** with SVT-AV1 and dav1d; sample pictures renamed by content, the flyer first.
+
 ## 1.0.1 (2026-11-10)
 - **OBS Virtual Camera with a separate audio input** - a camera without its own microphone combined with another audio device
   (for example a VB-Audio cable) no longer sends an empty picture. Reported by F1JMJ.

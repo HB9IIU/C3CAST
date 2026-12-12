@@ -4,7 +4,9 @@
 
 **Plug. Flash. Play.** A small web console for DVB-S2 amateur TV from a low-cost ESP32-C3 board. **Windows 10/11.**
 
-**New in 1.0.0: integrated DATV reception with RTL-SDR USB sticks!** Watch up to two signals using RTL-SDR, MiniTiouner or PicoTuner receivers.
+**New in 1.1.0:** **OBS** as a fourth source, **Test my computer** (finds the biggest picture size your PC can encode live), a live **Zoom** for the USB camera, your own **music for still pictures**, a **Local** mode for practising at home, and a **Help** page with the board pinout.
+
+Since 1.0.0 you can also watch up to two signals with the integrated receivers (RTL-SDR, MiniTiouner or PicoTuner).
 
 The board costs about 5 EUR. To get on the air via QO-100 you also need RF output filtering, an amplifier and a 2.4 GHz dish: see [Please read before transmitting](#please-read-before-transmitting).
 
@@ -29,7 +31,7 @@ C3CAST only wraps it for a **Seeed Studio XIAO ESP32-C3** so that a ham can get 
 
 1. **Plug** the XIAO into a USB port (the native USB port, no extra adapter).
 2. **Flash** it from the page: one button, two clicks, about 30 seconds. A brand-new blank board works too.
-3. **Play**: pick a picture, the SBB clock card or a USB camera, choose symbol rate and FEC, press **Start**.
+3. **Play**: pick a picture, the SBB clock card, a USB camera or OBS, choose symbol rate and FEC, press **Start**.
 
 by HB9IIU
 
@@ -50,7 +52,7 @@ thumb-sized board that costs about 5 EUR / USD (Seeed lists it at $4.90; shop an
 - **U.FL connector** (bottom centre): the RF output. Use a small antenna, or a dummy load / attenuator for bench tests.
 - **B / R buttons:** boot and reset. Flashing resets the board over USB by itself; if a board is ever not found, hold **B** while
   plugging it in to force download mode.
-- **Pin D10:** the PTT output of C3CAST (high while transmitting). D9 is the boot button: do not pull it low at power-up.
+- **Pin D10:** the PTT output of C3CAST (high while transmitting). D9 is the boot button: do not pull it low at power-up. The **Help** page of the app shows the pinout.
 
 The RF is produced by the chip's own Wi-Fi radio, driven by SP8ESA's firmware; there is no other RF hardware on the board. C3CAST is
 built and tested on this XIAO. SP8ESA's own project uses an ESP32-C3 SuperMini.
@@ -59,13 +61,19 @@ built and tested on this XIAO. SP8ESA's own project uses an ESP32-C3 SuperMini.
 
 - **Flash button**: installs the firmware (SP8ESA's, with the PTT pin moved to D10) over the same USB cable. It only flashes the
   board you pick and confirm. No Arduino IDE, no PlatformIO needed to use it.
-- **Three sources**: a PNG/JPG picture, a live **SBB station-clock test card**, or a **USB camera** with callsign, UTC time and a
-  scrolling marquee on the picture.
+- **Four sources**:
+  - **Picture**: a PNG or JPG. A small picture is never enlarged; it sits on a 16:9 screen with black bars. It can carry **your own music**: copy MP3, WAV, M4A, OGG or FLAC files into the `sounds` folder and they play in random order (or choose the test melody, or no sound).
+  - **SBB clock**: a live station-clock test card with test tones.
+  - **USB camera**: callsign, UTC time and a scrolling text on the picture, a live **Zoom** (1 to 4 times, also on air), and an audio-delay slider for lip sync.
+  - **OBS**: stream from OBS Studio to C3CAST over SRT (Settings, Stream, Custom, server `srt://127.0.0.1:9001`); the picture and sound go on air, and OBS may stay on before and after. The **i** button next to OBS explains the steps.
 - **Frequency**: click a free slot on the **live QO-100 wideband spectrum** (the BATC feed) or just type it
   (2300 to 2450 MHz, always possible, also offline and for bench tests). The page shows the downlink slot and whether it *looks* free on the live spectrum. That is only a hint: always listen first.
 - **Link settings**: DVB-S2 QPSK, symbol rates 125 / 250 / 333 / 500 / 1000 kS/s, FEC 1/2, 3/5, 2/3, 3/4 or 4/5, output level with limits you set yourself ([what that means](#output-level)).
-- **Video settings are automatic**: picture size, bitrate and audio follow the symbol rate (H.265 and AAC-LC, the same
-  strategy as QOCAST). It uses the NVIDIA GPU encoder when there is one, otherwise software encoding. You never set video parameters yourself.
+- **Video settings are automatic**: picture size, bitrate and audio follow the symbol rate (AAC-LC audio, the same strategy as QOCAST), from one size table that is the same for H.264, H.265, H.266 and AV1. H.264 and H.265 use the NVIDIA GPU encoder when there is one, otherwise software encoding; H.266 and AV1 always use software encoding. You never set video parameters yourself.
+- **Test my computer**: for the camera, OBS and the SBB clock, one button finds the biggest picture size *your* computer can encode live for the codec, symbol rate and FEC you selected. It runs the real encoder for about 10 seconds per size, starting with the biggest, and nothing goes on air. The result is remembered and used from then on; a **Size table** link shows all sizes.
+- **Satellite and Local mode**: Local is for practising at home, your receiver hears your own transmitter directly and the spectrum shows a simulated signal of yours. Switch back to Satellite to receive other stations.
+- **Remembers your settings**: source, symbol rate, FEC, codec, output level, picture and camera are saved when you press **Start** and are back the next time you open the app.
+- **Help page**: the **Help** button at the top explains the sources, the codecs, the computer test and the modes, and shows the board pinout.
 - **PTT output on D10**: high while RF is on, low otherwise; to key a relay or an amplifier through its own driver.
 - **Finds the board by itself** (and remembers it), shows UTC, runs offline (no internet needed), one Start/Stop button.
 
@@ -77,14 +85,14 @@ No installation, no Python, no drivers to set up:
 2. Double-click **C3CAST.exe**. A small window opens (close it to quit) and your browser shows the page.
 3. Plug in the XIAO. If the page does not say *board connected*, press **Flash**.
 4. **Set up once** on the **Setup** page: callsign and locator.
-5. **Choose a source**: a picture, the SBB clock card or a USB camera.
+5. **Choose a source**: a picture, the SBB clock card, a USB camera or OBS (press the **i** next to OBS for its setup).
 6. **Choose frequency, symbol rate and FEC.** Click a slot on the spectrum or type the frequency. Start at a low output level.
 7. Press **Start**, then check your spectrum and the picture on a receiver. **Stop** ends the transmission, **END** closes the app.
 
 Start on a dummy load or an attenuator first.
 
-Your own pictures go in the `pictures` folder next to the exe, your settings are saved in `config.json` there, and callsign, locator
-and clock lead time are on the **Setup** page.
+Your own pictures go in the `pictures` folder and your own music (MP3, WAV, M4A, OGG or FLAC) in the `sounds` folder next to the exe; press **Reload** afterwards.
+Your settings are saved in `config.json` there, and callsign, locator and clock lead time are on the **Setup** page. The **Help** button explains the rest.
 
 ## Please read before transmitting
 
@@ -95,10 +103,10 @@ and clock lead time are on the **Setup** page.
 
 ### Output level
 
-The Level slider starts at your **lowest** configured level and runs up to your **highest** level. Press **Start** to transmit and **Stop** to end transmission.
+The Level slider runs from your **lowest** configured level up to your **highest** level. Press **Start** to transmit and **Stop** to end transmission.
 You set both with the **Limits** button next to the Level slider: drag two handles on one track (1 to 480; the default is 15 to 100). This is a digital amplitude setting,
-**not calibrated power**: start low and check your own spectrum before raising it. The slider returns to your configured minimum whenever
-transmission stops. Transmission always requires pressing Start.
+**not calibrated power**: start low and check your own spectrum before raising it. C3CAST **remembers the level you last transmitted with** and starts at that level the next time, so check it before you press **Start**. A fresh
+install starts at your lowest level. Transmission always requires pressing Start.
 
 **Very low levels** (below about 15) show a spike in the middle of the signal, the board's own carrier leakage. For less power,
 keep the level at 15 or more and use an attenuator after the board. **High levels** (above about 250) distort the signal.
@@ -110,22 +118,18 @@ more distortion), and is unreliable below about 15.
 The plot shows the firmware's whole range (1 to 480), which the measurements covered. The instrument and its settings were not recorded, so treat the numbers as indicative. The full table is in
 [docs/BUILD_AND_TEST_NOTES.md](docs/BUILD_AND_TEST_NOTES.md).
 
-## Experimental H.266 / VVC
+## Video codecs
 
-<p align="center"><a href="https://www.hhi.fraunhofer.de/en/departments/vca/technologies-and-solutions/h266-vvc.html"><img src="webapp/static/vvc-logo.jpg" width="160" alt="VVC logo"></a><br>
-<sub>VVC logo (c) Fraunhofer HHI, shown only to identify the video format. No endorsement by Fraunhofer is implied.
-<a href="https://www.hhi.fraunhofer.de/en/departments/vca/technologies-and-solutions/h266-vvc.html">About H.266 / VVC</a></sub></p>
+Choose **H.264, H.265, H.266 or AV1** under the symbol rate. The picture size comes from one table for all of them, and the note under the codec buttons says
+whether the GPU or the processor encodes.
 
-> **⚠ Most DATV viewers cannot decode H.266.** They will see no picture. Use this mode only for tests with stations that have agreed to take part, and switch back to H.265 for normal operation. C3CAST asks you to confirm before it transmits in H.266.
+- **H.264 and H.265** use the NVIDIA GPU encoder when there is one, otherwise software encoding. H.265 is the usual choice.
+- **H.266 (VVC) and AV1** are experimental. They use the processor, need a second or two before the first picture, and the larger picture sizes may not keep up
+  in real time on every computer: press **Test my computer** to find out. A first [benchmark on an i5-11600K](docs/H266_BENCHMARK_2026-10-29.md) found the
+  higher-resolution H.266 profiles too slow.
+- Audio stays AAC-LC, and the transport stream and radio settings stay the same.
 
-The **H.266 / VVC** switch is off whenever the console opens, and its "i" button explains the mode in plain language. H.265 stays
-the normal mode, with the same automatic GPU or software selection as before. H.266 uses the CPU through ffmpeg's `libvvenc`
-encoder, so it may take several seconds to produce a picture, and the larger profiles may not keep up in real time. Picture size
-and frame rate follow the existing profiles; a first [benchmark on an i5-11600K](docs/H266_BENCHMARK_2026-10-29.md) found the
-higher-resolution H.266 profiles too slow. Audio stays AAC-LC, and the transport stream and radio settings stay the same.
-It has been tested only briefly on air by HB9IIU; more testing by other users is welcome.
-
-C3CAST’s integrated receivers support H.264, H.265, H.266 and AV1. The receiving station must support the selected format.
+C3CAST's integrated receivers support H.264, H.265, H.266 and AV1. The receiving station must support the selected format.
 Developer tests are in [docs/H266_TESTING.md](docs/H266_TESTING.md).
 
 ## Bench test
@@ -136,28 +140,27 @@ directly to it.
 
 ## Status
 
-Version **1.0.0** is the first stable version. The portable build passed automated
-checks and the user confirmed it working with real receivers. The screenshot above
-shows two MiniTiouners receiving simultaneously. The new download remains in preparation
-while the receiver source/licence audit is completed; the download link above still opens the latest published package.
+Version **1.1.0** is in preparation; **1.0.1** is the latest published package. Version 1.0.0 was the first stable version: the portable build passed automated
+checks and the user confirmed it working with real receivers, as the screenshot above shows (two MiniTiouners receiving simultaneously).
 The firmware comes from the SP8ESA project, so its limits apply: see his page for compatibility details.
 
-### What's new in 1.0.0
+### What's new in 1.1.0
 
-- **DATV reception with RTL-SDR USB sticks!** Up to two integrated receivers, supporting RTL-SDR, MiniTiouner and PicoTuner.
-- **Automatic TX monitoring** - Receiver 1 tunes to your transmitted signal when you go on air.
-- **Stream information and magic eye** - station details, codecs, signal quality and decoding margin.
-- **Enlarged video popup** - enlarge a received picture without interrupting playback.
-- **Single-window protection** - prevents competing browser windows and duplicate app launches.
-- **Improved spectrum display** - automatic beacon scaling, receiver highlights, red TX highlighting and level relative to the beacon.
-- **CPU-load meter** - live system CPU percentage and progress bar.
-- **Simpler TX startup** - defaults to your configured minimum level, with a power reminder before Start.
+- **OBS as a source** - stream from OBS Studio over SRT, with a live preview in the page.
+- **Test my computer** - for the camera, OBS and the SBB clock: finds the biggest picture size your computer can encode live, remembers it, and shows the size table.
+- **USB camera** - live **Zoom**, an audio-delay slider (-3000 to +3000 ms) in place of the old automatic detection, and the text "Transmitted with C3CAST Version x.y.z".
+- **Still pictures** - never enlarged, always on a 16:9 screen, and **your own music** from the `sounds` folder in random order.
+- **Codecs** - H.264, H.265, H.266 and AV1 with one size table; the extra warnings and confirmation popups are gone.
+- **Local mode** - practise at home; the receivers hear your own transmitter.
+- **Remembered settings** - source, symbol rate, FEC, codec, level, picture and camera; the level no longer drops back to the minimum.
+- **Plain-language messages** - a message box, two live graphs and an event list while on air; the receiver panel shows one receiver when only one tuner is found.
+- **Help page** - with the pinout of the XIAO ESP32-C3 and the PTT output on D10.
 
 The full history is in the [changelog](docs/CHANGELOG.md).
 
 ## Notes
 
-- **ffmpeg** (H.265, H.266 and AAC) is included in the portable package. When building from source, put one in `tools/ffmpeg/bin/`;
+- **ffmpeg** (H.264, H.265, H.266, AV1 and AAC) is included in the portable package. When building from source, put one in `tools/ffmpeg/bin/`;
   it is not part of this repository.
 - **Camera** support uses Windows DirectShow; other systems are not supported yet.
 - **Firmware source** is in `src/` (PlatformIO, ESP-IDF 6.1). To rebuild it: `pio run`, then `python tools/export_firmware.py`

@@ -18,6 +18,7 @@
     <span class="grow"></span>
     <span class="utc" id="utc"><b>--:--:--</b> UTC</span>
     <span id="state" class="chip"><i class="led"></i><span id="stateText">idle</span></span>
+    <a href="/help" class="btn" title="Help and board pinout"><svg class="i"><use href="#i-info"/></svg>Help</a>
     <a href="/setup" class="btn" title="Setup"><svg class="i"><use href="#i-sliders"/></svg>Setup</a>
     <button id="quitBtn" class="btn danger" title="Stop any transmission and close C3CAST"><svg class="i"><use href="#i-power"/></svg>END</button>
   </header>
@@ -44,18 +45,6 @@
         <div class="row" style="justify-content:center;margin-top:1rem">
           <button id="limSave" class="btn save-primary" type="button" style="width:auto;padding:.6rem 1.6rem">Save limits</button>
           <button id="limCancel" class="btn" type="button">Cancel</button>
-        </div>
-      </div>
-    </div>
-  </div>
-  <div id="askVvc" class="modal d-none">
-    <div class="panel box" style="width:min(92vw,30rem);text-align:left">
-      <div class="ph"><svg class="i"><use href="#i-warn"/></svg>Transmit in AV1?</div>
-      <div class="pb">
-        <div class="warnbox" role="alert"><svg class="i"><use href="#i-warn"/></svg><div><b>Most DATV viewers cannot decode AV1.</b> They will see no picture. Use this mode only for tests with stations that have agreed to take part.</div></div>
-        <div class="row" style="justify-content:center;margin-top:1rem">
-          <button id="vvcGo" class="btn danger" type="button">Transmit in AV1</button>
-          <button id="vvcCancel" class="btn" type="button">Cancel</button>
         </div>
       </div>
     </div>
@@ -104,6 +93,30 @@
         <p style="margin:0 0 .7rem">The picture appears in C3CAST, then press <b>Start</b>. Sound goes along with the picture.</p>
         <p style="margin:0 0 1rem;color:var(--dim)">OBS may stay on before and after the transmission. It may also run on another PC: use this PC's address instead of 127.0.0.1.</p>
         <div class="row" style="justify-content:center"><button id="obsInfoClose" class="btn" type="button">Close</button></div>
+      </div>
+    </div>
+  </div>
+  <div id="camTest" class="modal d-none">
+    <div class="panel box" style="width:min(92vw,34rem);text-align:left">
+      <div class="ph"><svg class="i"><use href="#i-info"/></svg><span id="ctTitle">Testing this computer with the camera</span></div>
+      <div class="pb" style="line-height:1.55">
+        <p id="ctWhat" style="margin:0 0 .7rem;font-weight:600"></p>
+        <p id="ctIntro" style="margin:0 0 .7rem">C3CAST now runs the real encoder on your <span id="ctSource">camera</span> for about 10 seconds per picture size, starting with the biggest.</p>
+        <p style="margin:0 0 .7rem;color:var(--dim)">A size passes when the computer keeps up (no lost pictures) and the stream fits the channel. The first size that passes is remembered for this codec, symbol rate and FEC.</p>
+        <div id="ctBar" class="progress busy" style="margin:0 0 .8rem"><i></i></div>
+        <ul id="ctSteps" style="list-style:none;margin:0 0 .8rem;padding:0;font-family:var(--mono)"></ul>
+        <p id="ctResult" style="margin:0 0 .9rem;font-weight:600"></p>
+        <div class="row" style="justify-content:center"><button id="ctStop" class="btn danger" type="button">Stop</button><button id="ctClose" class="btn d-none" type="button">Close</button></div>
+      </div>
+    </div>
+  </div>
+  <div id="sizeTable" class="modal d-none">
+    <div class="panel box" style="width:min(92vw,36rem);text-align:left">
+      <div class="ph"><svg class="i"><use href="#i-info"/></svg><span id="stTitle">Picture sizes</span></div>
+      <div class="pb" style="line-height:1.55">
+        <table id="stGrid" style="width:100%;border-collapse:collapse;font-family:var(--mono);text-align:center;margin:0 0 .8rem"></table>
+        <p style="margin:0 0 .9rem;color:var(--dim)">Sizes the camera uses by default for this codec. <span style="color:var(--amber)">Orange</span>: your current setting. <span style="color:var(--ok)">Green</span>: a different size, passed in the test on this computer.</p>
+        <div class="row" style="justify-content:center"><button id="stClose" class="btn" type="button">Close</button></div>
       </div>
     </div>
   </div>
@@ -159,6 +172,18 @@
             <span class="hint" style="margin:0;flex:1">OBS: press Start Streaming in OBS, the picture appears here.</span>
             <button id="obsInfoBtn" class="btn" type="button" title="How to set up OBS" aria-label="How to set up OBS"><svg class="i"><use href="#i-info"/></svg></button>
           </div>
+          <div class="row" style="margin-top:.5rem;gap:.5rem">
+            <button id="obsTestBtn" class="btn" type="button" title="Find the biggest picture size this computer can decode and encode live for the chosen codec, symbol rate and FEC">Test my computer</button>
+            <span id="obsTestNote" class="hint" style="margin:0;flex:1"></span>
+            <button id="obsTestReset" class="btn d-none" type="button" title="Use the table size again">Reset</button>
+          </div>
+        </div>
+        <div class="field d-none" id="clockBox">
+          <div class="row" style="gap:.5rem">
+            <button id="ckTestBtn" class="btn" type="button" title="Find the biggest picture size this computer can encode live for the chosen codec, symbol rate and FEC">Test my computer</button>
+            <span id="ckTestNote" class="hint" style="margin:0;flex:1"></span>
+            <button id="ckTestReset" class="btn d-none" type="button" title="Use the table size again">Reset</button>
+          </div>
         </div>
         <select id="picture" class="d-none" aria-hidden="true"></select>      <!-- holds the chosen picture; the arrows below pick it -->
         <div class="field d-none" id="cameraBox">
@@ -168,6 +193,16 @@
             <span style="color:var(--dim);white-space:nowrap">Audio delay</span>
             <input type="range" id="delaySlider" min="-3000" max="3000" step="10" value="0" autocomplete="off" style="flex:1;min-width:6rem" aria-label="Audio delay in milliseconds">
             <b id="delayVal" style="min-width:5.5rem;text-align:right;font-family:var(--mono)">0 ms</b>
+          </div>
+          <div id="zoomRow" class="row" style="margin-top:.5rem;gap:.5rem 1rem;flex-wrap:nowrap" title="Digital zoom: enlarges the middle of the picture. Works live, also on air">
+            <span style="color:var(--dim);white-space:nowrap">Zoom</span>
+            <input type="range" id="zoomSlider" min="1" max="4" step="0.1" value="1" autocomplete="off" style="flex:1;min-width:6rem" aria-label="Zoom">
+            <b id="zoomVal" style="min-width:5.5rem;text-align:right;font-family:var(--mono)">1.0 ×</b>
+          </div>
+          <div class="row" style="margin-top:.5rem;gap:.5rem">
+            <button id="camTestBtn" class="btn" type="button" title="Find the biggest picture size this computer can encode live for the chosen codec, symbol rate and FEC">Test my computer</button>
+            <span id="camTestNote" class="hint" style="margin:0;flex:1"></span>
+            <button id="camTestReset" class="btn d-none" type="button" title="Use the table size again">Reset</button>
           </div>
           <div id="cameraInfo" class="hint"></div>
         </div>
@@ -181,6 +216,7 @@
         </div>
         <div id="previewMsg" class="msg"></div>
         <div class="row" style="margin-top:.6rem">
+          <select id="sound" class="d-none" style="width:auto;min-width:11rem" title="Sound that goes with the picture"></select>
           <span id="pictureHelp" class="row" style="gap:.5rem">
             <span id="pictureLabel" class="hint" style="margin:0"></span>
             <button id="pictureInfoBtn" class="btn" type="button" title="How do I add my own pictures?" aria-label="How do I add my own pictures?"><svg class="i"><use href="#i-info"/></svg></button>
@@ -395,13 +431,22 @@ async function checkBoard() {
 
 async function loadPictures() {
   const names = await (await fetch('/api/pictures')).json();
-  const keep = $('picture').value;
+  const keep = $('picture').value || LAST.picture;
   $('picture').innerHTML = names.map(n => `<option>${n}</option>`).join('');
   if (names.includes(keep)) $('picture').value = keep;
+  await loadSounds();
   showPreview();
   updateButtons();
 }
 
+async function loadSounds() {              // the music files for pictures: random order, or the test melody, or silence
+  const r = await (await fetch('/api/sounds')).json();
+  const keep = $('sound').value;
+  $('sound').innerHTML = (r.count ? `<option value="random">Random music (${r.count} file${r.count === 1 ? '' : 's'})</option>` : '') +
+    '<option value="melody">Test melody</option><option value="none">No sound</option>';
+  const options = [...$('sound').options].map(o => o.value);
+  $('sound').value = options.includes(keep) ? keep : r.choice;
+}
 const isClock = () => val('source') === 'clock';
 const isCamera = () => val('source') === 'camera';
 const isObs = () => val('source') === 'obs';
@@ -445,6 +490,7 @@ function syncCameraPreview() {
   $('onair').classList.toggle('d-none', !busy);
   $('screenTag').classList.add('d-none');          // the camera picture already carries the overlay
   $('preview').classList.toggle('d-none', busy);
+  if (testing) return;                             // the camera test owns the camera
   if (busy) cameraWait('off');
   else if (camerasLoaded && !$('camera').value) cameraWait('failed', 'No camera found. Plug it in, then press Reload.');
   setPreview(!busy && $('camera').value ? '/api/camera-preview?camera=' + encodeURIComponent($('camera').value) : '');
@@ -455,7 +501,7 @@ $('preview').onload = () => { if (isCamera() || isObs()) cameraWait('ok'); };
 async function loadCameras() {
   cameras = await (await fetch('/api/cameras')).json();
   camerasLoaded = true;
-  const keep = $('camera').value;
+  const keep = $('camera').value || LAST.camera;
   $('camera').innerHTML = cameras.map(c => `<option>${c.name}</option>`).join('');
   if (cameras.some(c => c.name === keep)) $('camera').value = keep;
   await loadAudio();
@@ -464,6 +510,75 @@ async function loadCameras() {
   previewKey = '';                          // reload list = restart the preview
   syncCameraPreview();
 }
+
+// ---- camera test: biggest picture size this computer can encode live (nothing goes on air)
+let testing = false, testTimer = null;
+const CT_MARK = {wait: '·', run: '…', ok: '✔', fail: '✘'};
+const CT_CODEC = {h264: 'H.264', h265: 'H.265', h266: 'H.266', av1: 'AV1'};
+function renderTest(s) {
+  if (s.codec) $('ctWhat').textContent = `${CT_CODEC[s.codec]} (${s.encoder.endsWith('_nvenc') ? 'GPU' : 'software'}) · ${s.sr} kS/s · FEC ${s.fec}`;
+  const colour = st => st === 'ok' ? 'var(--ok)' : st === 'fail' ? 'var(--bad)' : st === 'run' ? 'var(--bright)' : 'var(--faint)';
+  $('ctSteps').innerHTML = s.steps.map(x => `<li style="margin:.15rem 0;color:${colour(x.state)}">${CT_MARK[x.state]} ${x.size}  <span>${x.note || ''}</span></li>`).join('');
+  $('ctResult').textContent = s.text || '';
+  $('ctResult').style.color = s.state === 'done' ? 'var(--ok)' : s.state === 'failed' ? 'var(--bad)' : '';
+  const done = s.state !== 'running';
+  $('ctBar').classList.toggle('d-none', done);
+  $('ctStop').classList.toggle('d-none', done);
+  $('ctClose').classList.toggle('d-none', !done);
+}
+async function pollTest() {
+  const s = await (await fetch('/api/camera-test/status')).json();
+  renderTest(s);
+  if (s.state === 'running') testTimer = setTimeout(pollTest, 1000);
+}
+const testSource = () => isObs() ? 'obs' : isClock() ? 'clock' : 'camera';
+async function startTest() {
+  const source = testSource();
+  testing = true;
+  $('ctTitle').textContent = {obs: 'Testing this computer with OBS', clock: 'Testing this computer with the SBB clock'}[source] || 'Testing this computer with the camera';
+  $('ctSource').textContent = {obs: 'OBS picture', clock: 'SBB clock picture'}[source] || 'camera';
+  if (source === 'camera') setPreview('');           // the test needs the camera
+  $('camTest').classList.remove('d-none');
+  $('ctResult').textContent = 'Starting ...';
+  $('ctWhat').textContent = `${CT_CODEC[selectedCodec()]} · ${val('sr') / 1000} kS/s · FEC ${val('fec')}`;
+  $('ctSteps').innerHTML = '';
+  $('ctStop').classList.remove('d-none'); $('ctClose').classList.add('d-none'); $('ctBar').classList.remove('d-none');
+  const r = await post('/api/camera-test/start', {source, camera: $('camera').value, codec: selectedCodec(), sr: +val('sr'), fec: val('fec')});
+  if (!r.ok) { $('ctResult').textContent = r.data.error || 'The test could not start.'; $('ctBar').classList.add('d-none'); $('ctStop').classList.add('d-none'); $('ctClose').classList.remove('d-none'); return; }
+  renderTest(r.data);
+  testTimer = setTimeout(pollTest, 1000);
+}
+$('camTestBtn').onclick = startTest;
+$('obsTestBtn').onclick = startTest;
+$('ckTestBtn').onclick = startTest;
+$('ctStop').onclick = () => post('/api/camera-test/stop');
+$('ctClose').onclick = () => {
+  clearTimeout(testTimer);
+  testing = false;
+  $('camTest').classList.add('d-none');
+  updatePlan();
+  syncCameraPreview();
+};
+const resetTest = async () => { await post('/api/camera-test/forget', {source: testSource(), codec: selectedCodec(), sr: +val('sr'), fec: val('fec')}); updatePlan(); };
+$('camTestReset').onclick = resetTest;
+$('obsTestReset').onclick = resetTest;
+$('ckTestReset').onclick = resetTest;
+
+async function showSizeTable() {
+  const r = await (await fetch('/api/size-table?source=' + testSource() + '&codec=' + selectedCodec())).json();
+  $('stTitle').textContent = `Picture sizes · ${r.codec}`;
+  const sr = +val('sr') / 1000, fec = val('fec'), cell = 'padding:.3rem .35rem;border:1px solid var(--line)';
+  $('stGrid').innerHTML = `<tr><th style="${cell};color:var(--dim)">kS/s</th>${r.fecs.map(f => `<th style="${cell};color:var(--dim)">${f}</th>`).join('')}</tr>` +
+    r.rows.map(row => `<tr><th style="${cell};color:var(--dim)">${row.sr}</th>${row.cells.map(c => {
+      const here = row.sr === sr && c.fec === fec, shown = c.tested || c.size;
+      const style = here ? 'background:var(--amber-bg);color:var(--amber);font-weight:700' : c.tested ? 'color:var(--ok)' : '';
+      return `<td style="${cell};${style}">${shown}</td>`;
+    }).join('')}</tr>`).join('');
+  $('sizeTable').classList.remove('d-none');
+}
+$('stClose').onclick = () => $('sizeTable').classList.add('d-none');
+$('sizeTable').onclick = e => { if (e.target === $('sizeTable')) $('sizeTable').classList.add('d-none'); };
+document.addEventListener('click', e => { if (e.target.classList.contains('sizeTableLink')) { e.preventDefault(); showSizeTable(); } });
 
 let audioDelay = 0;
 const setDelay = v => { audioDelay = Math.max(-3000, Math.min(3000, v)); $('delaySlider').value = audioDelay; $('delayVal').textContent = (audioDelay > 0 ? '+' : '') + audioDelay + ' ms'; };
@@ -480,7 +595,24 @@ function changeDelay(v) {                  // by hand (the slider): remembered a
     await post('/api/audio-delay', {camera, audio, delay});
   }, 400);
 }
+$('sound').onchange = () => updatePlan();
 $('delaySlider').oninput = () => changeDelay(+$('delaySlider').value);
+
+// ---- digital zoom: remembered per camera, applied at once to the preview and to a running transmission
+const setZoom = v => { $('zoomSlider').value = v; $('zoomVal').textContent = Number(v).toFixed(1) + ' ×'; };
+async function loadZoom() {
+  if (!$('camera').value) return;
+  const r = await (await fetch('/api/camera-zoom?camera=' + encodeURIComponent($('camera').value))).json();
+  setZoom(r.zoom);
+}
+let zoomTimer = null;
+$('zoomSlider').oninput = () => {
+  const zoom = +$('zoomSlider').value, camera = $('camera').value;
+  setZoom(zoom);
+  clearTimeout(zoomTimer);
+  zoomTimer = setTimeout(() => post('/api/camera-zoom', {camera, zoom}), 120);
+};
+$('zoomVal').ondblclick = () => { setZoom(1); post('/api/camera-zoom', {camera: $('camera').value, zoom: 1}); };
 
 $('obsInfoBtn').onclick = () => $('infoObs').classList.remove('d-none');
 $('obsInfoClose').onclick = () => $('infoObs').classList.add('d-none');
@@ -494,6 +626,7 @@ async function loadAudio() {
     a.devices.map(n => `<option value="${n.replace(/"/g, '&quot;')}">${n}</option>`).join('');
   pick.value = [...pick.options].some(o => o.value === a.audio) ? a.audio : 'auto';
   await loadDelay();
+  await loadZoom();
   updateButtons();
   dimDelay();
 }
@@ -515,9 +648,11 @@ function showPreview() {
   $('onair').classList.add('d-none');
   $('screenTag').classList.toggle('d-none', isCamera() || isObs());
   $('obsBox').classList.toggle('d-none', !isObs());
+  $('clockBox').classList.toggle('d-none', !isClock());
   $('cameraBox').classList.toggle('d-none', !isCamera());
   $('reload').classList.toggle('d-none', isClock() || isObs());
   $('pictureHelp').classList.toggle('d-none', val('source') !== 'picture');
+  $('sound').classList.toggle('d-none', val('source') !== 'picture');
   $('clockHelp').classList.toggle('d-none', !isClock());
   if (isClock()) {
     const refresh = () => { $('preview').src = '/api/clock-preview.png?' + Date.now(); };   // drawn by the server: also while on air
@@ -553,9 +688,17 @@ async function updatePlan() {
   $('pCodec').textContent = `${p.codec} · ${p.encoder}`;
   $('codecNote').textContent = [p.encoder === 'GPU' ? 'Hardware encoding (GPU)' : 'Software encoding (CPU)', CODEC_NOTES[codec]].filter(Boolean).join(' · ');
   $('pSize').textContent = `${p.size} · ${p.fps}`;
+  const link = text => `<a href="#" class="sizeTableLink">${text}</a>`;
+  const note = p.tested ? `Tested on this computer: ${p.size} is used. ${link('Size table')}` : `Not tested: the ${link('table size')} is used.`;
+  $('camTestNote').innerHTML = isCamera() ? note : '';
+  $('obsTestNote').innerHTML = isObs() ? note : '';
+  $('ckTestNote').innerHTML = isClock() ? note : '';
+  $('camTestReset').classList.toggle('d-none', !(isCamera() && p.tested));
+  $('obsTestReset').classList.toggle('d-none', !(isObs() && p.tested));
+  $('ckTestReset').classList.toggle('d-none', !(isClock() && p.tested));
   $('pVideo').textContent = `${p.video_kbps} kb/s`;
   $('pAudio').textContent = `${p.audio} ${p.audio_kbps}k ${p.channels === 1 ? 'mono' : 'stereo'}`;
-  $('pAudio').title = 'sound: ' + (isClock() ? 'clock tones' : isCamera() ? 'camera microphone' : isObs() ? 'OBS sound' : 'test melody');
+  $('pAudio').title = 'sound: ' + (isClock() ? 'clock tones' : isCamera() ? 'camera microphone' : isObs() ? 'OBS sound' : ({random: 'random music', none: 'silence'}[$('sound').value] || 'test melody'));
 }
 
 let lastState = 'idle';
@@ -582,13 +725,15 @@ function updateButtons(state) {
   $('recheck').disabled = busy || flashing;
   $('flashBtn').disabled = busy || flashing;
   const silent = $('audio').value === 'none';           // no sound: nothing to delay
-  document.querySelectorAll('input[name=sr], input[name=fec], input[name=source], #level, #limitsBtn, #picture, #picPrev, #picNext, #camera, #audio, #delaySlider, #reload, #freq, input[name=codec]').forEach(e => e.disabled = busy || (silent && e.id === 'delaySlider'));
+  document.querySelectorAll('input[name=sr], input[name=fec], input[name=source], #level, #limitsBtn, #picture, #picPrev, #picNext, #camera, #audio, #delaySlider, #sound, #camTestBtn, #camTestReset, #obsTestReset, #ckTestBtn, #ckTestReset, #reload, #freq, input[name=codec]').forEach(e => e.disabled = busy || (silent && e.id === 'delaySlider'));
+  $('obsTestBtn').disabled = busy || !obsConnected;     // needs OBS streaming
   window.QO_LOCKED = busy || flashing;
 }
 
-function resetLevel() {
-  $('level').value = levelMin;
-  $('levelVal').textContent = String(levelMin);
+function resetLevel() {                     // after a transmission the level stays as it was; only moved into the range if the limits changed
+  const level = Math.max(levelMin, Math.min(levelMax, +$('level').value));
+  $('level').value = level;
+  $('levelVal').textContent = String(level);
 }
 
 // ---- the two live graphs and the event list under Telemetry
@@ -705,20 +850,14 @@ const startStop = async () => {
     poll(); return;
   }
   if (isCamera()) setPreview('');           // free the camera before the transmission opens it
-  const r = await post('/api/start', {source: val('source'), codec: selectedCodec(), picture: $('picture').value, camera: $('camera').value, audio: $('audio').value, delay: audioDelay,
+  const r = await post('/api/start', {source: val('source'), codec: selectedCodec(), picture: $('picture').value, camera: $('camera').value, audio: $('audio').value, delay: audioDelay, sound: $('sound').value || 'melody',
                                        sr: +val('sr'), fec: val('fec'), level: +$('level').value, freq: $('freq').value});
   clientError = r.ok ? '' : (r.data.error || 'start failed');
   $('error').classList.toggle('d-none', !clientError);
   $('error').textContent = clientError;
   poll();
 };
-$('toggle').onclick = () => {
-  if (!busy && selectedCodec() === 'av1') { $('askVvc').classList.remove('d-none'); return; }   // few receivers decode AV1: ask first
-  startStop();
-};
-$('vvcGo').onclick = () => { $('askVvc').classList.add('d-none'); startStop(); };
-$('vvcCancel').onclick = () => $('askVvc').classList.add('d-none');
-$('askVvc').onclick = e => { if (e.target === $('askVvc')) $('askVvc').classList.add('d-none'); };
+$('toggle').onclick = startStop;
 $('reload').onclick = () => isCamera() ? loadCameras() : loadPictures();
 $('camera').onchange = () => { loadAudio().then(showCameraInfo); };
 function dimDelay() { $('delayRow').style.opacity = $('audio').value === 'none' ? '.45' : ''; }
@@ -741,6 +880,12 @@ $('picInfoClose').onclick = () => $('infoPictures').classList.add('d-none');
 $('infoPictures').onclick = e => { if (e.target === $('infoPictures')) $('infoPictures').classList.add('d-none'); };
 // The level starts at the configured minimum; Start/Stop controls transmission.
 let levelMin = {{ level_min }}, levelMax = {{ lmax }};
+const LAST = {{ last|tojson }};               // the settings of the last transmission
+function applyLast() {
+  const pick = (name, value) => { const e = value === undefined ? null : document.querySelector(`input[name=${name}][value="${value}"]`); if (e) e.checked = true; };
+  pick('source', LAST.source); pick('sr', LAST.sr); pick('fec', LAST.fec); pick('codec', LAST.codec);
+  if (Number.isInteger(LAST.level)) $('level').value = Math.max(levelMin, Math.min(levelMax, LAST.level));
+}
 $('level').oninput = () => {
   $('level').value = Math.max(levelMin, Math.min(levelMax, +$('level').value));
   updatePlan();
@@ -905,6 +1050,7 @@ $('freq').addEventListener('input', freqChanged);
 $('freq').addEventListener('change', () => { if (Number.isFinite(freqMHz())) $('freq').value = freqMHz().toFixed(3); freqChanged(); });
 setInterval(updateHint, 1500);
 
+applyLast();
 loadBandplan(); checkBoard(); loadPictures(); updatePlan(); poll(); setInterval(poll, 1000);
 
 </script>

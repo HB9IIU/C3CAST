@@ -108,7 +108,7 @@ assert.equal(move(100), 100);
         subprocess.run(['node', '-e', harness + logic + checks], check=True, capture_output=True, text=True)
 
     @unittest.skipUnless(shutil.which('node'), 'Node.js required for browser state logic')
-    def test_power_resets_when_transmission_ends_but_not_on_idle_polls(self):
+    def test_power_is_kept_when_transmission_ends_and_on_idle_polls(self):
         page = web.app.test_client().get('/').data.decode()
         logic = page[page.index('function updateButtons(state)'):page.index('async function poll()')]
         harness = r'''
@@ -119,9 +119,9 @@ const $ = id => {
     classList: {remove() {}}, setAttribute() {}});
   return elements.get(id);
 };
-let levelMin = 15;
+let levelMin = 15, levelMax = 250;
 let busy = false, lastState = 'idle', board = true, flashing = false, freqOk = true, setupReady = true;
-let pictureMode = false;
+let pictureMode = false, obsConnected = false;
 const isClock = () => !pictureMode, isCamera = () => false, isObs = () => false;
 const document = {querySelectorAll: () => []}, window = {};
 '''
@@ -134,8 +134,8 @@ for (const ending of ['idle', 'error']) {
     $('level').value = '75';
     updateButtons(active);
     updateButtons(ending);
-    assert.equal(Number($('level').value), levelMin);
-    assert.equal($('levelVal').textContent, String(levelMin));
+    assert.equal(Number($('level').value), 75);                 // the last level is remembered, not reset
+    assert.equal($('levelVal').textContent, '75');
     assert.equal($('toggle').disabled, false);
   }
 }

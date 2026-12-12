@@ -50,14 +50,8 @@ class StillSize(unittest.TestCase):
             plan = enc.plan(500, "3/4", "picture", "h265", small)
             self.assertEqual(plan["size"], "640x360")
 
-    def test_av1_cap_does_not_apply_to_stills(self):
-        self.assertEqual(enc.settings(500, "3/4", None, "av1")["size"], "960x540")                 # moving sources: capped
-        self.assertEqual(enc.settings(500, "3/4", None, "av1", still=True)["size"], "1600x900")    # a still picture: the table size
-        self.assertEqual(enc.settings(333, "3/4", None, "av1", still=True)["size"], "1280x720")
-        self.assertEqual(enc.source_settings("clock", 500, "3/4", "av1")["size"], "960x540")
-        self.assertEqual(enc.source_settings("camera", 500, "3/4", "av1")["size"], "960x540")
-        self.assertEqual(enc.source_settings("picture", 500, "3/4", "av1")["size"], "1600x900")
-
-
-if __name__ == "__main__":
-    unittest.main()
+    def test_av1_uses_the_same_sizes_as_the_other_codecs(self):
+        for sr, fec in ((500, "3/4"), (333, "3/4"), (250, "1/2"), (125, "1/2"), (1000, "4/5")):
+            for source in ("picture", "camera", "clock", "obs"):
+                self.assertEqual(enc.source_settings(source, sr, fec, "av1")["size"], enc.source_settings(source, sr, fec, "h265")["size"])
+        self.assertEqual(enc.settings(500, "3/4", None, "av1")["size"], "1600x900")

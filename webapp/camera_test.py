@@ -1,0 +1,233 @@
+"""The USB camera test: can THIS computer encode the live camera in real time at the table size, and does the stream fit the channel?
+
+Nothing goes on air. For one codec / symbol rate / FEC it runs the real transmission encoder for a few seconds on the camera
+(output to a file), biggest picture size first, and goes down the size list until one passes. The answer is remembered per
+codec, symbol rate and FEC, and the camera source then uses it instead of the table size.
+"""
+import json
+import os
+import re
+import subprocess
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+import paths
+import qo100_enc
+
+SIZES = ["1920x1080", "1600x900", "1280x720", "960x540", "854x480", "640x360"]
+SECONDS = 10                      # length of each trial
+MIN_SPEED = 0.95                  # encoding speed relative to real time: below this the PC cannot keep up
+MIN_FRAMES = 0.90                 # share of the expected pictures that must come out
+MAX_OVER = 1.03                   # stream size relative to the multiplex rate: above this it overflows the channel
+FILE = paths.DATA / "camera_sizes.json"
+_lock = threading.Lock()
+
+
+def _key(codec, sr_ks, fec, source="camera"):
+    """The camera keeps the original key form; other sources (OBS) get their own, since their workload differs."""
+    return f"{codec}|{sr_ks}|{fec}" if source == "camera" else f"{source}|{codec}|{sr_ks}|{fec}"
+
+
+def remembered(codec, sr_ks, fec, source="camera"):
+    """The picture size this PC passed in the test for this codec / symbol rate / FEC (and source), or None."""
+    try:
+        return json.loads(FILE.read_text()).get(_key(codec, sr_ks, fec, source))
+    except (OSError, ValueError):
+        return None
+
+
+def remember(codec, sr_ks, fec, size, source="camera"):
+    with _lock:
+        try:
+            table = json.loads(FILE.read_text())
+        except (OSError, ValueError):
+            table = {}
+        table[_key(codec, sr_ks, fec, source)] = size
+        FILE.write_text(json.dumps(table, indent=2))
+
+
+def forget(codec, sr_ks, fec, source="camera"):
+    with _lock:
+        try:
+            table = json.loads(FILE.read_text())
+        except (OSError, ValueError):
+            return
+        if table.pop(_key(codec, sr_ks, fec, source), None) is not None:
+            FILE.write_text(json.dumps(table, indent=2))
+
+
+def candidates(codec, sr_ks, fec):
+    """Sizes to try, biggest first: the table size (with the codec's own limits) and every smaller one."""
+    top = qo100_enc.settings(sr_ks, fec, codec=codec)["size"]
+    width = int(top.split("x")[0])
+    return [s for s in SIZES if int(s.split("x")[0]) <= width]
+
+
+def judge(stats, muxrate, fps, stderr):
+    """(passed, one plain sentence) from what the trial measured: frames, speed, file bytes, ffmpeg's warnings."""
+    expected = fps * SECONDS
+    if stats.get("frames", 0) <= 0 or stats.get("bytes", 0) <= 0:
+        return False, "no picture came out of the camera"
+    low = stderr.lower()
+    if "real-time buffer" in low and ("too full" in low or "dropping" in low):
+        return False, "too slow: the computer lost pictures"
+    if stats["frames"] < MIN_FRAMES * expected:
+        return False, f"too slow: only {stats['frames']} of {expected} pictures"
+    speed = stats.get("steady")
+    if speed is not None and speed < MIN_SPEED:
+        return False, f"too slow: speed {speed:.2f}x"
+    rate = stats["bytes"] * 8 / stats["seconds"] if stats.get("seconds") else 0
+    if rate > MAX_OVER * muxrate:
+        return False, f"too big for the channel: {round(rate / 1000)} kb/s, the limit is {round(muxrate / 1000)} kb/s"
+    if "muxrate" in low or "underflow" in low or "overflow" in low:
+        return False, "the stream does not fit the channel"
+    return True, f"fast enough, {round(rate / 1000)} kb/s of {round(muxrate / 1000)} kb/s"
+
+
+def steady_speed(samples, fps):
+    """Encoding speed relative to real time AFTER the first picture came out. Encoders such as H.266 and AV1 need seconds before the
+    first picture (warm-up); averaging over that would fail a computer that keeps up perfectly once running.
+    None when the window is too short to say (judge then has no steady value and does not fail on speed)."""
+    if len(samples) < 3 or samples[-1][0] - samples[0][0] < 2.5:
+        return None
+    return (samples[-1][1] - samples[0][1]) / (samples[-1][0] - samples[0][0]) / fps
+
+
+_PROGRESS = re.compile(r"^(\w+)=\s*(.*)$")
+
+
+def trial(command_for, size, fps, muxrate, cancel):
+    """Run one trial. command_for(size) is the transmission command (output on stdout), or (command, feed) when the source is
+    fed from here (the clock's frames): feed(stdin, stop_event) writes them. Returns (passed, sentence)."""
+    made = command_for(size)
+    command, feed = made if isinstance(made, tuple) else (made, None)
+    command = list(command)
+    handle, out = tempfile.mkstemp(suffix=".ts", prefix="c3cast-test-")
+    os.close(handle)
+    try:
+        command = command[:-1] + ["-t", str(SECONDS), "-progress", "pipe:1", "-stats_period", "1", "-y", out]
+        proc = subprocess.Popen(command, stdin=subprocess.PIPE if feed else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                encoding="utf-8", errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        err = []
+        done = threading.Event()
+        if feed:
+            threading.Thread(target=feed, args=(proc.stdin.buffer, done), daemon=True).start()   # raw frames: bytes, not text
+        threading.Thread(target=lambda: err.extend(proc.stderr), daemon=True).start()
+        watchdog = threading.Timer(SECONDS + 25, proc.kill)         # whatever ffmpeg prints (or not), a trial never hangs
+        watchdog.daemon = True
+        watchdog.start()
+        stats = {}
+        samples = []                                  # (wall time, pictures out) at every progress report
+        started = time.time()
+        for line in proc.stdout:
+            m = _PROGRESS.match(line.strip())
+            if m:
+                if m[1] == "frame" and m[2].isdigit():
+                    stats["frames"] = int(m[2])
+                elif m[1] == "progress" and stats.get("frames"):
+                    samples.append((time.time(), stats["frames"]))
+            if cancel.is_set():
+                proc.kill()
+                break
+            if time.time() - started > SECONDS + 25:
+                proc.kill()
+                return False, "the encoder did not finish in time"
+        done.set()
+        proc.wait()
+        watchdog.cancel()
+        if cancel.is_set():
+            return False, "stopped"
+        stats["steady"] = steady_speed(samples, fps)
+        stats["bytes"] = Path(out).stat().st_size if Path(out).exists() else 0
+        stats["seconds"] = SECONDS
+        text = "".join(err)
+        if proc.returncode and not stats.get("frames"):
+            tail = [l for l in text.splitlines() if l.strip()][-1:] or ["ffmpeg stopped"]
+            return False, f"the camera could not be opened ({tail[0][:90]})"
+        return judge(stats, muxrate, fps, text)
+    finally:
+        try:
+            os.remove(out)
+        except OSError:
+            pass
+
+
+class CameraTest:
+    """One test at a time, run in a thread; status() is what the page shows."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.cancel = threading.Event()
+        self.thread = None
+        self.state = {"state": "idle", "steps": [], "size": None, "text": ""}
+
+    @property
+    def running(self):
+        return self.state["state"] == "running"
+
+    def status(self):
+        with self.lock:
+            return json.loads(json.dumps(self.state))
+
+    def _set(self, **changes):
+        with self.lock:
+            self.state.update(changes)
+
+    def _step(self, index, **changes):
+        with self.lock:
+            self.state["steps"][index].update(changes)
+
+    def start(self, codec, sr_ks, fec, command_for, source="camera", alive=None, finish=None):
+        """command_for(size) builds the transmission command for the source at that picture size.
+        alive(): False when the source went away during a trial (OBS stopped streaming); finish(): called when the test is over."""
+        with self.lock:
+            if self.state["state"] == "running":
+                raise ValueError("the test is already running")
+            sizes = candidates(codec, sr_ks, fec)
+            mux = qo100_enc.settings(sr_ks, fec, codec=codec)["muxrate"]
+            self.cancel.clear()
+            self.state = {"state": "running", "source": source, "steps": [{"size": s, "state": "wait", "note": ""} for s in sizes], "size": None,
+                          "text": "", "codec": codec, "sr": sr_ks, "fec": fec,
+                          "encoder": qo100_enc.settings(sr_ks, fec, codec=codec)["encoder"]}
+        fps = qo100_enc.settings(sr_ks, fec, codec=codec)["fps"]
+        self.thread = threading.Thread(target=self._run, args=(codec, sr_ks, fec, sizes, mux, fps, command_for, source, alive, finish), daemon=True)
+        self.thread.start()
+
+    def stop(self):
+        self.cancel.set()
+
+    def _run(self, codec, sr_ks, fec, sizes, mux, fps, command_for, source, alive, finish):
+        try:
+            for i, size in enumerate(sizes):
+                if self.cancel.is_set():
+                    break
+                self._step(i, state="run", note="trying ...")
+                ok, note = trial(command_for, size, fps, mux, self.cancel)
+                if self.cancel.is_set():
+                    self._step(i, state="wait", note="")
+                    break
+                if not ok and alive is not None and not alive():
+                    self._step(i, state="fail", note="the source stopped sending")
+                    self._set(state="failed", text="OBS stopped sending during the test. Press Start Streaming in OBS and try again.")
+                    return
+                self._step(i, state="ok" if ok else "fail", note=note)
+                if ok:
+                    remember(codec, sr_ks, fec, size, source)
+                    self._set(state="done", size=size, text=f"This computer can do {size}. It will be used from now on.")
+                    return
+            if self.cancel.is_set():
+                self._set(state="stopped", text="Stopped.")
+            else:
+                notes = [s["note"] for s in self.state["steps"]]
+                if any(n.startswith(("the camera could not", "no picture")) for n in notes):
+                    text = "The camera did not give a picture. Is another program using it? Close it and try again."
+                else:
+                    text = "This computer cannot do it, not even at the smallest size. Choose another codec or a lower symbol rate."
+                self._set(state="failed", text=text)
+        except Exception as exc:                                   # the page must never be left waiting
+            self._set(state="failed", text=f"The test failed: {exc}")
+        finally:
+            if finish is not None:
+                finish()

@@ -140,7 +140,7 @@ def clock_tuning(sr_ks, fec):
     return entry["tuning"] if entry and entry.get("passed") else {}
 
 
-def settings(sr_ks, fec, tuning=None, codec="h265", still=False):
+def settings(sr_ks, fec, tuning=None, codec="h265"):
     """Everything the ffmpeg command needs for one SR/FEC (tuning: size, fps, rate, multipass; may be empty)."""
     if codec not in CODECS:
         raise ValueError("unknown video codec")
@@ -152,11 +152,6 @@ def settings(sr_ks, fec, tuning=None, codec="h265", still=False):
     bufsize = video / 4 + 180000
     encoder = {"h266": "libvvenc", "av1": "libsvtav1"}.get(codec) or video_encoder(codec)
     size = tuning.get("size") or t["size"]
-    if codec == "av1" and sr_ks <= 1000 and not still:
-        # QOCAST: SVT-AV1 cannot get a large picture down to a small stream's rate, and the stream overflows.
-        # A still picture needs few bits: it fits at every size (checked on real.png), so it keeps the normal table size
-        limit = "854x480" if sr_ks <= 333 else "960x540"
-        size = min(size, limit, key=lambda x: int(x.split("x")[0]))
     # QOCAST's video-rate stretch (up to 1.3) was tuned on NVENC, which undershoots on the static clock card. x265 follows
     # its target, so with the stretch video + audio could exceed the multiplex: software encoding uses the plain budget.
     rate = 0.8 if codec == "h266" else 0.9 if codec == "av1" else tuning.get("rate", 1.0) if encoder == "hevc_nvenc" else 1.0
@@ -166,20 +161,23 @@ def settings(sr_ks, fec, tuning=None, codec="h265", still=False):
             "video_bps": round(video * rate), "bufsize": round(bufsize * rate), "rate": rate}
 
 
-def plan(sr_ks, fec, source, codec="h265", picture=None):
-    s = source_settings(source, sr_ks, fec, codec, picture)
+def plan(sr_ks, fec, source, codec="h265", picture=None, size=None):
+    s = source_settings(source, sr_ks, fec, codec, picture, size)
     return {"capacity_kbps": round(s["capacity"] / 1000), "mux_kbps": round(s["muxrate"] / 1000), "size": s["size"], "fps": s["fps"],
             "video_kbps": round(s["video_bps"] / 1000), "audio_kbps": s["audio_k"], "rate": s["rate"],
             "audio": "AAC-LC", "channels": s["channels"], "codec": CODECS[codec],
             "encoder": "GPU" if s["encoder"].endswith("_nvenc") else "software"}
 
 
-def source_settings(source, sr_ks, fec, codec="h265", picture=None):
+def source_settings(source, sr_ks, fec, codec="h265", picture=None, size=None):
     """Encoding settings for a picture, clock or camera source. A picture (path) that is smaller than the table size is never
-    enlarged: it sits at its own size on a 16:9 canvas (s["still"] == "pad"); a bigger one is shrunk to the table size ("fit")."""
-    s = settings(sr_ks, fec, clock_tuning(sr_ks, fec) if source == "clock" else None, codec, still=source == "picture")
+    enlarged: it sits at its own size on a 16:9 canvas (s["still"] == "pad"); a bigger one is shrunk to the table size ("fit").
+    size: for the camera, OBS or the clock, the picture size this PC passed in the computer test (camera_test.py) instead of the table size."""
+    s = settings(sr_ks, fec, clock_tuning(sr_ks, fec) if source == "clock" else None, codec)
     if source == "picture" and picture:
         s["size"], s["still"] = still_size(s["size"], picture_dimensions(picture))
+    if source in ("camera", "obs", "clock") and size:
+        s["size"] = size
     return s
 
 
@@ -252,14 +250,15 @@ def _video_options(s, size, video, extra):
             "-x265-params", f"keyint={gop}:min-keyint={gop}:scenecut=0:log-level=error"]
 
 
-def ffmpeg_command(s, inputs, service_name, provider, video_filter=None, audio_filter="lowpass=20000"):
+def ffmpeg_command(s, inputs, service_name, provider, video_filter=None, audio_filter="lowpass=20000", interactive=False):
     """QOCAST's build_ffmpeg_command, with the transport stream on stdout. ``inputs`` must give video then audio.
-    video_filter: a -vf chain that sets the picture size (stills); without it the frames are scaled with -s like QOCAST."""
+    video_filter: a -vf chain that sets the picture size (stills); without it the frames are scaled with -s like QOCAST.
+    interactive: ffmpeg reads commands on its standard input while it runs (the camera's live zoom); otherwise it never reads it."""
     video = str(s["video_bps"])
     size = ["-vf", video_filter] if video_filter else ["-s", s["size"]]
     extra = [] if s["multipass"] == "disabled" else ["-multipass", s["multipass"]]
     return [
-        str(ffmpeg_path(s.get("codec", "h265"))), "-nostdin", "-hide_banner", "-loglevel", "warning",
+        str(ffmpeg_path(s.get("codec", "h265"))), *([] if interactive else ["-nostdin"]), "-hide_banner", "-loglevel", "warning",
         *inputs,
         *_video_options(s, size, video, extra),
         "-c:a", "aac", "-profile:a", "aac_low",

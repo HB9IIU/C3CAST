@@ -85,8 +85,9 @@ shutil.copy2(ROOT / "docs" / "FFMPEG-NOTICE.txt", OUT / "tools" / "ffmpeg" / "RE
 shutil.copytree(ff / "source", OUT / "tools" / "ffmpeg" / "source")      # the GPL source travels inside the package
 shutil.copytree(ROOT / "tools" / "ffmpeg-av1", OUT / "tools" / "ffmpeg-av1")
 (OUT / "pictures").mkdir()
+(OUT / "sounds").mkdir()                    # your own music for still pictures; none is shipped
 # Explicit release artwork only: never bundle private test pictures.
-SAMPLE_PICTURES = ("C3CAST_ ESP32-C3 DATV for QO-100.png", "C3SCOPE-closing.png", "C3SCOPE-promo.png", "SP8ESA.png", "real.png", "tescard.png")
+SAMPLE_PICTURES = ("C3CAST flyer.png", "C3SCOPE promo.png", "Photo of the XIAO board.png", "Test card.png")      # sorted by name: the flyer is the first, so the default
 for picture in SAMPLE_PICTURES:
     shutil.copy2(ROOT / "webapp" / "pictures" / picture, OUT / "pictures" / picture)
 for document in ("docs/screenshot.png", f"docs/releases/v{version.__version__}.md", f"docs/releases/v{version.__version__}-validation.md", f"docs/releases/v{version.__version__}-components.json"):
@@ -102,6 +103,7 @@ shutil.copy2(ROOT / "LICENSE.upstream", OUT / "LICENSE-firmware-SP8ESA.txt")
     "3. Pick a picture, clock or USB camera, choose frequency, symbol rate and FEC, check the Level, then press Start.\r\n"
     "\r\n"
     "Your own pictures go in the 'pictures' folder (PNG or JPG, 16:9, 1280x720 is ideal).\r\n"
+    "Music for still pictures: copy your own MP3/WAV/M4A/OGG/FLAC files into the 'sounds' folder; they play in random order.\r\n"
     "Your settings are saved in config.json next to C3CAST.exe.\r\n"
     "A screenshot of the 1.0.0 interface is included as screenshot.png.\r\n"
     "Two integrated receiver panels are below the transmit controls. Connect a MiniTiouner, PicoTuner or RTL-SDR.\r\n"

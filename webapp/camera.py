@@ -139,6 +139,21 @@ def _write(name, text):
     return _path(name)
 
 
+ZOOM_MIN, ZOOM_MAX = 1.0, 4.0
+ZOOM_FILTER = "crop@zoom"                 # the name the live zoom commands are sent to
+
+
+def zoom_filter(zoom=1.0):
+    """Digital zoom: the middle 1/zoom of the picture, enlarged by the scale filter that follows. Always in the chain, so it can be
+    changed while the camera runs (zoom_commands). Frames from the camera are 16:9, so the crop is too."""
+    return f"{ZOOM_FILTER}=w=iw/{zoom:g}:h=ih/{zoom:g}:x=(iw-ow)/2:y=(ih-oh)/2"
+
+
+def zoom_commands(zoom):
+    """What to write to the standard input of a running ffmpeg to change the zoom: the 'c' key, then the command line, twice (w and h)."""
+    return b"".join(b"c" + f"{ZOOM_FILTER} -1 {name} {'iw' if name == 'w' else 'ih'}/{zoom:g}\n".encode() for name in ("w", "h"))
+
+
 def overlay_filter(callsign, look=None):
     """The drawbox/drawtext chain. Sizes are expressions of the picture height, so it fits every picture size.
     look (see DEFAULT_LOOK): banner = the top band with callsign and clock, marquee = the scrolling text in the band at the bottom,
@@ -187,15 +202,28 @@ def stop_previews():
             pass
 
 
-def preview_stream(camera, callsign, look=None):
+def set_preview_zoom(zoom):
+    """Zoom every running preview live."""
+    with _preview_lock:
+        procs = list(_previews)
+    for p in procs:
+        try:
+            if p.poll() is None and p.stdin:
+                p.stdin.write(zoom_commands(zoom))
+                p.stdin.flush()
+        except (OSError, ValueError):
+            pass
+
+
+def preview_stream(camera, callsign, look=None, zoom=1.0):
     """Generator of multipart/x-mixed-replace JPEG parts: 640x360 at 10 fps, with the overlay as it will be transmitted.
     One preview at a time; it ends when the client goes away, or when stop_previews() is called."""
     stop_previews()
-    vf = f"fps=10,scale=640:360,setsar=1,{overlay_filter(callsign, look)}"
-    cmd = [str(qo100_enc.FFMPEG), "-nostdin", "-hide_banner", "-loglevel", "error",
+    vf = f"fps=10,{zoom_filter(zoom)},scale=640:360,setsar=1,{overlay_filter(callsign, look)}"
+    cmd = [str(qo100_enc.FFMPEG), "-hide_banner", "-loglevel", "error",
            "-f", "dshow", "-rtbufsize", "50M", *capture_options(camera, "1280x720"), "-i", f"video={camera}",
            "-an", "-vf", vf, "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "7", "-"]
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.PIPE,
                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     with _preview_lock:
         _previews.append(proc)
@@ -234,7 +262,7 @@ def uses_separate_audio(own_mic, mic):
     return bool(mic) and mic != own_mic
 
 
-def inputs_and_filter(camera, mic, size, fps, callsign, delay_ms=0, separate_audio=False, look=None):
+def inputs_and_filter(camera, mic, size, fps, callsign, delay_ms=0, separate_audio=False, look=None, zoom=1.0):
     """(ffmpeg inputs, -vf chain, audio filter) for a camera at the transmitted picture ``size``.
     delay_ms > 0 delays the sound (it arrives before the lips move), < 0 delays the picture.
     separate_audio: the sound is from another device than the camera's own microphone (see uses_separate_audio)."""
@@ -246,7 +274,7 @@ def inputs_and_filter(camera, mic, size, fps, callsign, delay_ms=0, separate_aud
               *capture_options(camera, capture_size, fps), "-i", device]
     if not mic:
         inputs += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono"]      # no microphone: silence
-    vf = f"fps={fps},scale={width}:{height},setsar=1,{overlay_filter(callsign, look)}"
+    vf = f"fps={fps},{zoom_filter(zoom)},scale={width}:{height},setsar=1,{overlay_filter(callsign, look)}"
     audio = MICROPHONE_FILTER if mic else "lowpass=20000"
     if delay_ms > 0:
         audio = f"adelay={delay_ms}:all=1," + audio

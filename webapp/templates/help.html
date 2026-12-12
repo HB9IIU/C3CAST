@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ app_name }} help</title>
+  <link rel="icon" type="image/png" href="/static/favicon.png">
+  <link rel="stylesheet" href="/static/c3cast.css?v={{ app_version }}">
+  <style>
+    .help p, .help li { line-height: 1.6; }
+    .help ul, .help ol { margin: .2rem 0 .8rem; padding-left: 1.3rem; }
+    .help .ph { font-size: 1.1rem; font-weight: 800; letter-spacing: .08em; color: var(--bright); padding: .75rem 1rem; background: var(--panel-hi); border-bottom: 2px solid var(--amber); }
+    .help .ph .i { width: 1.3rem; height: 1.3rem; color: var(--amber); }
+    .help h3 { margin: 1rem 0 .3rem; color: var(--amber); font: 700 1rem var(--mono); }
+    .help h3:first-child { margin-top: 0; }
+    .toc { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: .8rem; }
+    .pinout { display: block; width: min(100%, 34rem); margin: .5rem auto 1rem; }
+    .pinout text { font-family: var(--mono); font-size: 13px; fill: var(--text); }
+    .pinout .dim { fill: var(--dim); }
+    .pinout .hot { fill: var(--amber); font-weight: 700; }
+    .pinout .board { fill: #10161c; stroke: var(--line-hi); stroke-width: 2; }
+    .pinout .pad { fill: #b98d2d; }
+    .pinout .padhot { fill: var(--amber); stroke: #fff; stroke-width: 1.5; }
+    .pinout .part { fill: #1b242d; stroke: var(--line-hi); stroke-width: 1.5; }
+    .pinout .shield { fill: #aab4bd; }
+    .pinout .lead { stroke: var(--amber); stroke-width: 1.5; fill: none; }
+    .pins { width: 100%; border-collapse: collapse; margin: .4rem 0 1rem; }
+    .pins th, .pins td { border: 1px solid var(--line); padding: .3rem .6rem; text-align: left; }
+    .pins th { color: var(--dim); font-weight: 600; }
+    .note { border: 1px solid var(--line-hi); border-left: 3px solid var(--amber); padding: .6rem .9rem; margin: .8rem 0; background: var(--panel-hi); }
+  </style>
+</head>
+<body class="window-pending">
+{% include "_icons.html" %}
+<div class="wrap" style="max-width:55rem">
+
+  <header class="bar">
+    <img class="logo" src="/static/logo.svg" alt="">
+    <h1 class="brand">{{ app_name }} help<small>v{{ app_version }} · by HB9IIU</small></h1>
+    <span class="grow"></span>
+    <a href="/" class="btn"><svg class="i"><use href="#i-back"/></svg>Transmitter</a>
+  </header>
+
+  <nav class="toc">
+    <a class="btn" href="#start">Getting started</a>
+    <a class="btn" href="#sources">Sources</a>
+    <a class="btn" href="#codecs">Video codecs</a>
+    <a class="btn" href="#test">Test my computer</a>
+    <a class="btn" href="#modes">Satellite and Local</a>
+    <a class="btn" href="#board">Board connections</a>
+  </nav>
+
+  <section class="panel help" id="start">
+    <div class="ph"><svg class="i"><use href="#i-play"/></svg>Getting started</div>
+    <div class="pb">
+      <ol>
+        <li>Plug the Seeed XIAO ESP32-C3 into USB. The top left of the page says <b>board connected</b>. If it does not, press <b>Flash</b> to install the firmware.</li>
+        <li>Open <b>Setup</b> and enter your callsign and locator. Without them you cannot transmit.</li>
+        <li>Choose a <b>source</b>, a <b>symbol rate</b>, a <b>FEC</b> and a <b>video codec</b>. The Transmit box shows the channel size, the stream size and the picture size that result.</li>
+        <li>Set the <b>Level</b>, then press <b>Start</b>. <b>Stop</b> ends the transmission.</li>
+      </ol>
+      <div class="note"><b>Licensed radio amateurs only.</b> The Level is not a calibrated power. Use a suitable filter before any amplifier and check your spectrum before going on the air.</div>
+    </div>
+  </section>
+
+  <section class="panel help" id="sources" style="margin-top:.8rem">
+    <div class="ph"><svg class="i"><use href="#i-image"/></svg>Sources</div>
+    <div class="pb">
+      <h3>Picture</h3>
+      <p>Use the arrows on the picture, or the left and right keys, to choose. Your own PNG or JPG files go into the <b>pictures</b> folder next to C3CAST.exe; press <b>Reload</b> afterwards. A picture is never enlarged: a small one keeps its size, and a big one is shrunk to fit. It always sits on a 16:9 screen with black bars where needed.</p>
+      <p><b>Sound for pictures:</b> copy your own music files (MP3, WAV, M4A, OGG or FLAC) into the <b>sounds</b> folder and press <b>Reload</b>. The <b>Sound</b> drop-down then offers <b>Random music</b> (every file in random order, never the same one twice in a row), the <b>Test melody</b>, or <b>No sound</b>. Check your local rules and the music rights before you transmit music.</p>
+      <h3>SBB clock</h3>
+      <p>A station clock with test tones, drawn by C3CAST. Callsign, locator and lead time are in <b>Setup</b>.</p>
+      <h3>USB camera</h3>
+      <p>Choose the camera and the sound source (the camera's own microphone, another device, or no audio). The <b>Audio delay</b> slider fixes lip sync: plus delays the sound, minus delays the picture. It is remembered per camera and sound source. The top banner and the scrolling text at the bottom can be switched off in <b>Setup</b>.</p>
+      <h3>OBS</h3>
+      <p>Press the <b>i</b> next to OBS for the steps. In short: in OBS open Settings, then Stream, choose Service <b>Custom</b>, enter the server <b>srt://127.0.0.1:9001</b>, leave the key empty and press <b>Start Streaming</b>. The picture appears in C3CAST. OBS may stay on before and after your transmission.</p>
+    </div>
+  </section>
+
+  <section class="panel help" id="codecs" style="margin-top:.8rem">
+    <div class="ph"><svg class="i"><use href="#i-chip"/></svg>Video codecs</div>
+    <div class="pb">
+      <p><b>H.264</b> and <b>H.265</b> use the graphics card (GPU) when the computer has a working one, otherwise the processor. The note under the codec buttons shows which. <b>H.266</b> and <b>AV1</b> are experimental and always use the processor; they need a second or two to start. Receivers must be able to decode the codec you choose.</p>
+      <p>The picture size comes from one table for all codecs. Press the <b>table size</b> link next to <b>Test my computer</b> to see it.</p>
+    </div>
+  </section>
+
+  <section class="panel help" id="test" style="margin-top:.8rem">
+    <div class="ph"><svg class="i"><use href="#i-level"/></svg>Test my computer</div>
+    <div class="pb">
+      <p>For the camera, OBS and the SBB clock, the button <b>Test my computer</b> finds the biggest picture size your computer can encode live for the codec, symbol rate and FEC you have selected. Nothing goes on air.</p>
+      <ul>
+        <li>It runs the real encoder for about 10 seconds per size, starting with the biggest.</li>
+        <li>A size passes when the computer keeps up (no lost pictures) and the stream fits the channel.</li>
+        <li>The first size that passes is remembered and used from then on. <b>Reset</b> goes back to the table size.</li>
+        <li>The OBS test needs OBS to be streaming.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="panel help" id="modes" style="margin-top:.8rem">
+    <div class="ph"><svg class="i"><use href="#i-wave"/></svg>Satellite and Local</div>
+    <div class="pb">
+      <p><b>Satellite</b> is the normal mode: your signal goes to QO-100 and you see it on the wideband spectrum.</p>
+      <p><b>Local</b> is for practising at home. Your receiver listens to your own transmitter directly, so the spectrum shows a simulated signal of yours and receivers hear only your signal. Switch back to Satellite to receive other stations. The switch is only possible while you are not transmitting.</p>
+      <p>The two receiver panels at the bottom work with a MiniTiouner, PicoTuner or RTL-SDR. Select a receiver, then click a signal in the spectrum to receive it.</p>
+    </div>
+  </section>
+
+  <section class="panel help" id="board" style="margin-top:.8rem">
+    <div class="ph"><svg class="i"><use href="#i-chip"/></svg>Board connections: Seeed XIAO ESP32-C3</div>
+    <div class="pb">
+      <p>Seen from above, USB-C at the top. The highlighted pins are the ones C3CAST uses.</p>
+      <svg class="pinout" viewBox="0 0 520 470" role="img" aria-label="Pinout of the Seeed XIAO ESP32-C3">
+        <rect class="board" x="170" y="20" width="180" height="430" rx="14"/>
+        <rect class="part" x="214" y="8" width="92" height="64" rx="8"/>
+        <text class="dim" x="260" y="48" text-anchor="middle">USB-C</text>
+        <rect class="shield" x="200" y="130" width="120" height="150" rx="4"/>
+        <text x="260" y="198" text-anchor="middle" style="fill:#222">seeed studio</text>
+        <text x="260" y="218" text-anchor="middle" style="fill:#222;font-size:11px">XIAO ESP32-C3</text>
+        <rect class="part" x="190" y="404" width="30" height="30" rx="3"/><text class="dim" x="205" y="394" text-anchor="middle">B</text>
+        <rect class="part" x="300" y="404" width="30" height="30" rx="3"/><text class="dim" x="315" y="394" text-anchor="middle">R</text>
+        <circle class="part" cx="260" cy="420" r="13"/><circle cx="260" cy="420" r="5" style="fill:#b98d2d"/>
+        <text class="hot" x="260" y="462" text-anchor="middle">U.FL: RF OUT</text>
+
+        <!-- left side, top to bottom -->
+        <g id="left">
+          <rect class="pad" x="162" y="92" width="16" height="16" rx="3"/><text x="150" y="105" text-anchor="end">D0 · GPIO2</text>
+          <rect class="pad" x="162" y="132" width="16" height="16" rx="3"/><text x="150" y="145" text-anchor="end">D1 · GPIO3</text>
+          <rect class="pad" x="162" y="172" width="16" height="16" rx="3"/><text x="150" y="185" text-anchor="end">D2 · GPIO4</text>
+          <rect class="pad" x="162" y="212" width="16" height="16" rx="3"/><text x="150" y="225" text-anchor="end">D3 · GPIO5</text>
+          <rect class="pad" x="162" y="252" width="16" height="16" rx="3"/><text x="150" y="265" text-anchor="end">D4 · GPIO6</text>
+          <rect class="pad" x="162" y="292" width="16" height="16" rx="3"/><text x="150" y="305" text-anchor="end">D5 · GPIO7</text>
+          <rect class="pad" x="162" y="332" width="16" height="16" rx="3"/><text x="150" y="345" text-anchor="end">D6 · GPIO21</text>
+        </g>
+        <!-- right side, top to bottom -->
+        <g id="right">
+          <rect class="pad" x="342" y="92" width="16" height="16" rx="3"/><text x="370" y="105">5V</text>
+          <rect class="pad" x="342" y="132" width="16" height="16" rx="3"/><text x="370" y="145">GND</text>
+          <rect class="pad" x="342" y="172" width="16" height="16" rx="3"/><text x="370" y="185">3V3</text>
+          <rect class="padhot" x="342" y="212" width="16" height="16" rx="3"/><text class="hot" x="370" y="225">D10 · GPIO10</text>
+          <text class="hot" x="370" y="243" style="font-size:12px">PTT OUT (3.3 V)</text>
+          <rect class="pad" x="342" y="252" width="16" height="16" rx="3"/><text x="370" y="265">D9 · GPIO9 (BOOT)</text>
+          <rect class="pad" x="342" y="292" width="16" height="16" rx="3"/><text x="370" y="305">D8 · GPIO8</text>
+          <rect class="pad" x="342" y="332" width="16" height="16" rx="3"/><text x="370" y="345">D7 · GPIO20</text>
+        </g>
+      </svg>
+
+      <h3>PTT output (D10)</h3>
+      <table class="pins">
+        <tr><th>Pin</th><td>D10 (GPIO10), 3.3 V logic output</td></tr>
+        <tr><th>Level</th><td>High while RF is on, low otherwise (Stop, empty symbol buffer, time limit or USB loss)</td></tr>
+        <tr><th>Use</th><td>A control signal for external equipment. It is not a power supply and cannot drive an amplifier or relay directly.</td></tr>
+        <tr><th>Wiring</th><td>Join the grounds. Drive a relay or the amplifier enable through its own driver (for example a transistor), and add a 10 kΩ pull-down so the pin stays low while the board resets.</td></tr>
+        <tr><th>Checked</th><td>With an LED on D10: on while transmitting, off otherwise.</td></tr>
+      </table>
+      <p>Leave D10 unconnected for bench tests. It needs the C3CAST firmware, which uses D10 instead of the original GPIO3 (D1).</p>
+
+      <h3>RF output</h3>
+      <p>The <b>U.FL</b> connector at the bottom centre is the RF output. For bench tests use a dummy load or an attenuator, never an open connector. On the air you also need an output filter, an amplifier and a 2.4 GHz dish.</p>
+    </div>
+  </section>
+
+</div>
+<script id="window-config" type="application/json">{{ {'guarded': single_window, 'before': [], 'after': [], 'version': app_version}|tojson }}</script>
+<script id="console-code" type="text/plain"></script>
+<script src="/static/window-session.js?v={{ app_version }}"></script>
+</body>
+</html>

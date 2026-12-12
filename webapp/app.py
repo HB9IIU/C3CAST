@@ -21,6 +21,8 @@ APP_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(APP_DIR))
 import bandplan  # noqa: E402
 import camera  # noqa: E402
+import camera_test  # noqa: E402
+import sounds  # noqa: E402
 import obs_receiver  # noqa: E402
 import debug  # noqa: E402
 import tuner_assignment  # noqa: E402
@@ -403,6 +405,10 @@ def reader(proc):
             elif line.startswith("ERR") or "Traceback" in line:
                 tx["error"] = line
     rc = proc.wait()
+    try:
+        proc.stdin.close()                                # the pipe the zoom commands went through
+    except (OSError, ValueError, AttributeError):
+        pass
     obs.forward_to(None)                                    # the OBS relay has no reader any more
     with lock:
         if rc and not tx["stopping"] and not tx["error"]:
@@ -439,6 +445,8 @@ def stop_tx(wait=10.0):
 
 atexit.register(stop_tx, 5.0)
 atexit.register(camera.stop_previews)
+camtest = camera_test.CameraTest()
+atexit.register(camtest.stop)
 obs = obs_receiver.ObsReceiver(qo100_enc.OBS_PORT, qo100_enc.FFMPEG, qo100_enc.OBS_LATENCY_US)
 atexit.register(obs.stop)
 
@@ -511,9 +519,31 @@ def api_bye():
     return "", 204
 
 
+def last_settings():
+    """What was set when the last transmission started (source, picture, camera, symbol rate, FEC, codec, level): the page opens with it.
+    Anything that is not valid any more is left out."""
+    saved = load_config().get("last")
+    saved = saved if isinstance(saved, dict) else {}
+    good = {}
+    if saved.get("source") in ("picture", "clock", "camera", "obs"):
+        good["source"] = saved["source"]
+    if saved.get("sr") in SYMBOL_RATES:
+        good["sr"] = saved["sr"]
+    if saved.get("fec") in FECS:
+        good["fec"] = saved["fec"]
+    if saved.get("codec") in qo100_enc.CODECS:
+        good["codec"] = saved["codec"]
+    if isinstance(saved.get("level"), int) and not isinstance(saved.get("level"), bool):
+        good["level"] = saved["level"]
+    for key in ("picture", "camera"):
+        if isinstance(saved.get(key), str) and saved[key]:
+            good[key] = saved[key]
+    return good
+
+
 @app.get("/")
 def index():
-    return render_template("index.html", rates=SYMBOL_RATES, fecs=FECS, freq=get_freq(),
+    return render_template("index.html", last=last_settings(), rates=SYMBOL_RATES, fecs=FECS, freq=get_freq(),
                            lmin=level_limits()[0], lmax=level_limits()[1], ldef=level_limits()[0], level_min=level_limits()[0], max_seconds=MAX_SECONDS,
                            setup_ready=setup_ready())
 
@@ -565,6 +595,11 @@ def api_connection_forget():
         conn.update({"connected": False, "port": "", "serial": "", "info": "", "how": "", "candidates": [], "tried": []})
     write_config(port=None, serial=None)
     return jsonify(ok=True)
+
+
+@app.get("/help")
+def help_page():
+    return render_template("help.html")
 
 
 @app.get("/setup")
@@ -689,6 +724,16 @@ def api_flash_status():
                        result=flash["result"], log=list(flash["log"])[-12:])
 
 
+@app.get("/api/sounds")
+def api_sounds():
+    """The music files for still pictures and the remembered choice (random music when there are files, else the test melody)."""
+    count = len(sounds.list_sounds())
+    choice = load_config().get("picture_sound")
+    if choice not in ("random", "melody", "none") or (choice == "random" and not count):
+        choice = "random" if count else "melody"
+    return jsonify(count=count, choice=choice)
+
+
 @app.get("/api/pictures")
 def api_pictures():
     return jsonify(list_pictures())
@@ -740,6 +785,118 @@ def api_audio_delay():
     return jsonify(delay=delay, saved=saved)
 
 
+@app.post("/api/camera-test/start")
+def api_camera_test_start():
+    """Test this PC with the camera, OBS or the clock for the chosen codec, symbol rate and FEC. Nothing goes on air."""
+    d = request.get_json(silent=True) or {}
+    codec = d.get("codec", "h265")
+    source = d.get("source", "camera")
+    try:
+        sr, fec = int(d["sr"]), d["fec"]
+    except (KeyError, TypeError, ValueError):
+        return jsonify(error="bad request"), 400
+    if codec not in qo100_enc.CODECS or sr not in SYMBOL_RATES or fec not in FECS or source not in ("camera", "obs", "clock"):
+        return jsonify(error="value outside the allowed list"), 400
+    chosen = next((c for c in camera.cameras() if c["name"] == d.get("camera")), None) if source == "camera" else None
+    if source == "camera" and chosen is None:
+        return jsonify(error="unknown camera: reload the camera list"), 400
+    if source == "obs" and not obs.connected:
+        return jsonify(error="OBS is not connected. Press Start Streaming in OBS first."), 409
+    if codec == "h266":
+        try:
+            qo100_enc.require_vvc()
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+    with lock:
+        if tx["proc"] is not None or tx["state"] in ("starting", "stopping"):
+            return jsonify(error="stop the transmission first"), 409
+        if flash["state"] == "flashing":
+            return jsonify(error="the board is being flashed"), 409
+    if source == "camera":
+        camera.stop_previews()
+        time.sleep(0.5)                      # let DirectShow release the camera
+    import stream_tx
+    setup = get_setup()
+
+    def command_for(size):
+        if source == "clock":                # C3CAST draws the clock frames itself: the trial feeds them like a transmission
+            import clock_card
+            start = time.time() + 0.5
+            s, cmd = stream_tx.build("clock", "", sr // 1000, fec, setup["callsign"], setup["locator"], setup["clock_ahead"], start, codec=codec, size=size)
+            return cmd, clock_card.frame_feeder(clock_card.ClockRenderer(setup["callsign"], setup["locator"]), start, s["fps"])
+        if source == "obs":                  # the relay forwards the OBS picture and sound to this trial's port
+            return stream_tx.build("obs", "", sr // 1000, fec, setup["callsign"], setup["locator"], 0, 0, codec=codec,
+                                   obs_input=obs.allocate_tx_input(), size=size)[1]
+        return stream_tx.build("camera", "", sr // 1000, fec, setup["callsign"], setup["locator"], 0, 0, chosen["name"], "", 0, codec, False,
+                               look_of(setup), "", size)[1]
+    try:
+        camtest.start(codec, sr // 1000, fec, command_for, source,
+                      alive=(lambda: obs.connected) if source == "obs" else None,
+                      finish=(lambda: obs.forward_to(None)) if source == "obs" else None)
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 409
+    return jsonify(camtest.status())
+
+
+@app.get("/api/camera-test/status")
+def api_camera_test_status():
+    return jsonify(camtest.status())
+
+
+@app.post("/api/camera-test/stop")
+def api_camera_test_stop():
+    camtest.stop()
+    return jsonify(ok=True)
+
+
+@app.post("/api/camera-test/forget")
+def api_camera_test_forget():
+    """Go back to the table size for this codec, symbol rate and FEC."""
+    d = request.get_json(silent=True) or {}
+    try:
+        camera_test.forget(d.get("codec", "h265"), int(d["sr"]) // 1000, d["fec"], d.get("source", "camera"))
+    except (KeyError, TypeError, ValueError):
+        return jsonify(error="bad request"), 400
+    return jsonify(ok=True)
+
+
+def saved_zoom(camera_name):
+    """The digital zoom remembered for this camera (1 = none)."""
+    table = load_config().get("camera_zooms")
+    value = table.get(camera_name) if isinstance(table, dict) else None
+    return float(value) if isinstance(value, (int, float)) and camera.ZOOM_MIN <= value <= camera.ZOOM_MAX else 1.0
+
+
+@app.get("/api/camera-zoom")
+def api_camera_zoom():
+    return jsonify(zoom=saved_zoom(request.args.get("camera", "")), min=camera.ZOOM_MIN, max=camera.ZOOM_MAX)
+
+
+@app.post("/api/camera-zoom")
+def api_camera_zoom_set():
+    """The Zoom slider: remembered for this camera and applied at once to the preview and to a running camera transmission."""
+    d = request.get_json(silent=True) or {}
+    name = str(d.get("camera", ""))
+    try:
+        zoom = round(float(d["zoom"]), 2)
+    except (KeyError, TypeError, ValueError):
+        return jsonify(error="zoom must be a number"), 400
+    if not name or not camera.ZOOM_MIN <= zoom <= camera.ZOOM_MAX:
+        return jsonify(error=f"a camera and a zoom of {camera.ZOOM_MIN:g} to {camera.ZOOM_MAX:g} are required"), 400
+    table = load_config().get("camera_zooms")
+    write_config(camera_zooms={**(table if isinstance(table, dict) else {}), name: zoom})
+    camera.set_preview_zoom(zoom)
+    with lock:
+        proc, on_camera = tx["proc"], (tx["settings"] or {}).get("source") == "camera" and (tx["settings"] or {}).get("picture") == name
+    if proc is not None and on_camera and proc.stdin:
+        try:
+            proc.stdin.write(f"zoom {zoom:g}\n")
+            proc.stdin.flush()
+        except (OSError, ValueError):
+            pass
+    return jsonify(ok=True, zoom=zoom)
+
+
 @app.post("/api/obs-listen")
 def api_obs_listen():
     """The OBS source is chosen (listen for OBS) or left (stop listening). A running OBS transmission keeps the listener."""
@@ -747,7 +904,7 @@ def api_obs_listen():
     if not isinstance(on, bool):
         return jsonify(error="on must be true or false"), 400
     with lock:
-        busy_obs = tx["proc"] is not None and (tx["settings"] or {}).get("source") == "obs"
+        busy_obs = (tx["proc"] is not None and (tx["settings"] or {}).get("source") == "obs") or (camtest.running and camtest.state.get("source") == "obs")
     if on:
         obs.start()
     elif not busy_obs:
@@ -778,12 +935,12 @@ def api_obs_preview():
 def api_camera_preview():
     """Live MJPEG preview of a camera with the overlay. Not while transmitting: the transmission owns the camera then."""
     with lock:
-        if tx["proc"] is not None or tx["state"] in ("starting", "stopping"):
+        if tx["proc"] is not None or tx["state"] in ("starting", "stopping") or camtest.running:
             abort(409)
     name = request.args.get("camera", "")
     if name not in [c["name"] for c in camera.cameras()]:
         abort(404)
-    return Response(stream_with_context(camera.preview_stream(name, get_setup()["callsign"], look_of(get_setup()))),
+    return Response(stream_with_context(camera.preview_stream(name, get_setup()["callsign"], look_of(get_setup()), saved_zoom(name))),
                     mimetype="multipart/x-mixed-replace; boundary=frame", headers={"Cache-Control": "no-store"})
 
 
@@ -809,6 +966,19 @@ def api_bandplan():
                    freq=get_freq(), min=FREQ_MIN, max=FREQ_MAX)
 
 
+@app.get("/api/size-table")
+def api_size_table():
+    """The picture sizes for one codec: per symbol rate and FEC the table size, and the size this PC passed in the camera test (if any)."""
+    codec, source = request.args.get("codec", "h265"), request.args.get("source", "camera")
+    if codec not in qo100_enc.CODECS or source not in ("camera", "obs", "clock"):
+        abort(400)
+    rates = sorted({sr for sr, _ in qo100_enc.QO100})
+    fecs = list(dict.fromkeys(fec for _, fec in qo100_enc.QO100))
+    rows = [{"sr": sr, "cells": [{"fec": fec, "size": qo100_enc.settings(sr, fec, codec=codec)["size"],
+                                  "tested": camera_test.remembered(codec, sr, fec, source)} for fec in fecs]} for sr in rates]
+    return jsonify(codec=qo100_enc.CODECS[codec], fecs=fecs, rows=rows)
+
+
 @app.get("/api/plan")
 def api_plan():
     try:
@@ -817,7 +987,9 @@ def api_plan():
             raise ValueError
         name = request.args.get("picture", "")
         picture = str(PICTURES / name) if source == "picture" and name in list_pictures() else None
-        return jsonify(qo100_enc.plan(sr // 1000, fec, source, request.args.get("codec", "h265"), picture))
+        codec = request.args.get("codec", "h265")
+        tested = camera_test.remembered(codec, sr // 1000, fec, source) if source in ("camera", "obs", "clock") else None
+        return jsonify({**qo100_enc.plan(sr // 1000, fec, source, codec, picture, tested), "tested": bool(tested)})
     except ValueError:
         abort(400)
 
@@ -869,6 +1041,13 @@ def api_start():
         return jsonify(error="set your callsign and locator on the Setup page first"), 400
     if source == "picture" and name not in list_pictures():
         return jsonify(error="unknown picture"), 400
+    sound = d.get("sound", "melody")
+    if sound not in ("random", "melody", "none"):
+        return jsonify(error="unknown sound choice"), 400
+    if sound == "random" and not sounds.list_sounds():
+        sound = "melody"                                # no music files (any more): the test melody
+    if source == "picture":
+        write_config(picture_sound=sound)
     camera_name = mic = ""
     delay = 0
     separate_audio = False
@@ -904,6 +1083,8 @@ def api_start():
     freq, freq_error = check_freq(d.get("freq", get_freq()), sr)
     if freq_error:
         return jsonify(error=freq_error), 400
+    if camtest.running:
+        return jsonify(error="the camera test is running: wait or stop it first"), 409
     with lock:
         if tx["proc"] is not None or tx["state"] in ("starting", "stopping"):
             return jsonify(error="already transmitting"), 409
@@ -920,24 +1101,28 @@ def api_start():
                           "sr": sr, "fec": fec, "level": level, "freq": freq, "codec": codec}
     try:
         setup = get_setup()
+        tested = camera_test.remembered(codec, sr // 1000, fec, source) if source in ("camera", "obs", "clock") else None
         obs_input = obs.allocate_tx_input() if source == "obs" else ""   # the relay forwards to this transmission from now on
         cmd = [*paths.worker_cmd("stream_tx"), "--source", source, "--codec", codec,
                "--picture", str(PICTURES / name) if source == "picture" else "",
-               "--camera", camera_name, "--mic", mic, "--delay", str(delay), *(["--separate-audio"] if separate_audio else []), *([] if setup["marquee"] else ["--no-marquee"]),
+               *(["--sound", sound, "--sounds", str(sounds.SOUNDS)] if source == "picture" else []),
+               "--camera", camera_name, "--mic", mic, *(["--zoom", f"{saved_zoom(camera_name):g}"] if source == "camera" else []), *(["--size", tested] if tested else []), "--delay", str(delay), *(["--separate-audio"] if separate_audio else []), *([] if setup["marquee"] else ["--no-marquee"]),
                *([] if setup["banner"] else ["--no-banner"]), *(["--local-time"] if setup["local_time"] else []),
                "--port", port, "--freq", freq, "--baud", str(sr), "--fec", fec, "--amp", str(level),
                *(["--obs-input", obs_input] if obs_input else []), "--seconds", str(MAX_SECONDS), "--callsign", setup["callsign"], "--locator", setup["locator"],
                "--ahead", str(setup["clock_ahead"])]
         flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
         debug.log("TX", f"start: {source} {codec} {freq} MHz {sr // 1000} kS/s FEC {fec} level {level} on {port}" + (" (Local mode)" if receivers.is_local() else ""))
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                 encoding="utf-8", errors="replace", creationflags=flags)
     except Exception as e:
         obs.forward_to(None)
         with lock:
             tx.update(state="error", error=str(e))
         return jsonify(error=str(e)), 500
-    write_config(freq=freq)                              # remembered for next time
+    previous = last_settings()                           # remembered for next time: the page opens with these settings
+    write_config(freq=freq, last={**previous, "source": source, "sr": sr, "fec": fec, "codec": codec, "level": level,
+                                  **({"picture": name} if source == "picture" else {}), **({"camera": camera_name} if source == "camera" else {})})
     with lock:
         tx["proc"] = proc
     threading.Thread(target=reader, args=(proc,), daemon=True).start()

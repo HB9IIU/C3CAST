@@ -1,0 +1,122 @@
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "webapp"))
+import app as web  # noqa: E402
+import camera_test as ct  # noqa: E402
+import qo100_enc  # noqa: E402
+import stream_tx  # noqa: E402
+
+
+class Judge(unittest.TestCase):
+    MUX = 1_000_000
+
+    def good(self, **over):
+        stats = {"frames": 300, "steady": 1.0, "bytes": 1_250_000, "seconds": 10}
+        return ct.judge({**stats, **over}, self.MUX, 30, "")
+
+    def test_passes_when_fast_and_inside_the_channel(self):
+        self.assertTrue(self.good()[0])
+
+    def test_too_slow_by_speed_or_lost_pictures(self):
+        self.assertFalse(self.good(steady=0.8)[0])
+        self.assertFalse(self.good(frames=200)[0])
+        self.assertFalse(ct.judge({"frames": 300, "steady": 1.0, "bytes": 1_250_000, "seconds": 10}, self.MUX, 30, "real-time buffer too full")[0])
+
+    def test_overflowing_the_channel_fails(self):
+        self.assertFalse(self.good(bytes=1_700_000)[0])
+
+    def test_slow_start_is_not_slow(self):
+        # H.266 gives its first picture after ~3 s, then runs at exactly real time: 30 pictures per second from t=3 s to t=13 s
+        samples = [(3 + i, 1 + 30 * i) for i in range(11)]
+        self.assertAlmostEqual(ct.steady_speed(samples, 30), 1.0, places=2)
+        self.assertIsNone(ct.steady_speed(samples[:2], 30))                 # window too short: no verdict on speed
+        slow = [(3 + i, 1 + 20 * i) for i in range(11)]
+        self.assertLess(ct.steady_speed(slow, 30), 0.95)
+        self.assertTrue(self.good(steady=ct.steady_speed(samples, 30))[0])
+        self.assertTrue(self.good(steady=None)[0])
+
+    def test_nothing_came_out(self):
+        self.assertFalse(self.good(frames=0)[0])
+
+
+class Sizes(unittest.TestCase):
+    def test_candidates_start_at_the_table_size_and_go_down(self):
+        self.assertEqual(ct.candidates("h265", 500, "3/4"), ["1600x900", "1280x720", "960x540", "854x480", "640x360"])
+        self.assertEqual(ct.candidates("h265", 125, "1/2"), ["640x360"])
+        self.assertEqual(ct.candidates("av1", 500, "3/4")[0], "1600x900")        # AV1 uses the same table as the other codecs
+
+    def test_remembered_size_is_used_for_the_camera_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            ct.FILE = Path(d) / "camera_sizes.json"
+            self.assertIsNone(ct.remembered("h265", 500, "3/4"))
+            ct.remember("h265", 500, "3/4", "1280x720")
+            self.assertEqual(ct.remembered("h265", 500, "3/4"), "1280x720")
+            self.assertIsNone(ct.remembered("h264", 500, "3/4"))
+            client = web.app.test_client()
+            plan = client.get("/api/plan?sr=500000&fec=3/4&source=camera&codec=h265").get_json()
+            self.assertEqual((plan["size"], plan["tested"]), ("1280x720", True))
+            self.assertEqual(client.get("/api/plan?sr=500000&fec=3/4&source=clock&codec=h265").get_json()["tested"], False)
+            s, cmd = stream_tx.build("camera", "", 500, "3/4", "HB9IIU", "JN36", 0, 0, "cam", "", 0, "h265", size="1280x720")
+            self.assertEqual(s["size"], "1280x720")
+            self.assertIn("scale=1280:720", cmd[cmd.index("-vf") + 1])
+            client.post("/api/camera-test/forget", json={"codec": "h265", "sr": 500000, "fec": "3/4"})
+            self.assertIsNone(ct.remembered("h265", 500, "3/4"))
+
+    def test_size_table_lists_every_cell_and_the_tested_size(self):
+        with tempfile.TemporaryDirectory() as d:
+            ct.FILE = Path(d) / "camera_sizes.json"
+            ct.remember("av1", 500, "3/4", "854x480")
+            client = web.app.test_client()
+            r = client.get("/api/size-table?codec=av1").get_json()
+            self.assertEqual(r["codec"], "AV1")
+            self.assertEqual([row["sr"] for row in r["rows"]], [125, 250, 333, 500, 1000])
+            cell = {c["fec"]: c for c in r["rows"][3]["cells"]}["3/4"]
+            self.assertEqual((cell["size"], cell["tested"]), ("1600x900", "854x480"))     # the table size, and the tested size
+            self.assertEqual(client.get("/api/size-table?codec=nope").status_code, 400)
+
+    def test_obs_sizes_are_kept_apart_and_used(self):
+        with tempfile.TemporaryDirectory() as d:
+            ct.FILE = Path(d) / "camera_sizes.json"
+            ct.remember("h265", 500, "3/4", "1280x720", "obs")
+            self.assertIsNone(ct.remembered("h265", 500, "3/4"))                      # the camera has its own
+            self.assertEqual(ct.remembered("h265", 500, "3/4", "obs"), "1280x720")
+            client = web.app.test_client()
+            self.assertEqual(client.get("/api/plan?sr=500000&fec=3/4&source=obs&codec=h265").get_json()["size"], "1280x720")
+            self.assertEqual(client.get("/api/plan?sr=500000&fec=3/4&source=camera&codec=h265").get_json()["tested"], False)
+            s, cmd = stream_tx.build("obs", "", 500, "3/4", "HB9IIU", "JN36", 0, 0, codec="h265", obs_input="udp://127.0.0.1:1", size="1280x720")
+            self.assertEqual(s["size"], "1280x720")
+            self.assertIn("scale=1280:720", cmd[cmd.index("-vf") + 1])
+            table = client.get("/api/size-table?source=obs&codec=h265").get_json()
+            self.assertEqual({c["fec"]: c for c in table["rows"][3]["cells"]}["3/4"]["tested"], "1280x720")
+            client.post("/api/camera-test/forget", json={"source": "obs", "codec": "h265", "sr": 500000, "fec": "3/4"})
+            self.assertIsNone(ct.remembered("h265", 500, "3/4", "obs"))
+
+    def test_clock_size_is_kept_apart_and_used(self):
+        with tempfile.TemporaryDirectory() as d:
+            ct.FILE = Path(d) / "camera_sizes.json"
+            ct.remember("h265", 500, "3/4", "1280x720", "clock")
+            self.assertIsNone(ct.remembered("h265", 500, "3/4"))
+            client = web.app.test_client()
+            self.assertEqual(client.get("/api/plan?sr=500000&fec=3/4&source=clock&codec=h265").get_json()["size"], "1280x720")
+            self.assertEqual(client.get("/api/plan?sr=500000&fec=3/4&source=picture&codec=h265").get_json()["tested"], False)
+            s, cmd = stream_tx.build("clock", "", 500, "3/4", "HB9IIU", "JN36", 5.0, 0, codec="h265", size="1280x720")
+            self.assertEqual(s["size"], "1280x720")
+            self.assertEqual(cmd[cmd.index("-s") + 1] if "-s" in cmd[cmd.index("-c:v"):] else "", "1280x720")
+            self.assertEqual(client.get("/api/size-table?source=clock&codec=h265").status_code, 200)
+
+    def test_obs_test_needs_a_connected_obs(self):
+        r = web.app.test_client().post("/api/camera-test/start", json={"source": "obs", "codec": "h265", "sr": 500000, "fec": "3/4"})
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("OBS is not connected", r.get_json()["error"])
+
+    def test_start_refuses_bad_values(self):
+        client = web.app.test_client()
+        self.assertEqual(client.post("/api/camera-test/start", json={"sr": 1, "fec": "3/4", "camera": "x"}).status_code, 400)
+        self.assertEqual(client.get("/api/camera-test/status").status_code, 200)
+
+
+if __name__ == "__main__":
+    unittest.main()
