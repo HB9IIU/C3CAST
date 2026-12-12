@@ -947,8 +947,8 @@
     },
     {
       "path": "C3CAST.exe",
-      "bytes": 10400839,
-      "sha256": "5ac70b5a60f805b7b166920406d0300a08cc1283292560cd8f41acbfcb2ebb71",
+      "bytes": 10406163,
+      "sha256": "58c2d58b1ecea3030f6df8c4e04ba3113211cb6c45c02eae2a59452664e48465",
       "what": "C3CAST (Python program packed with PyInstaller)",
       "licence": "PolyForm Noncommercial 1.0.0 (C3CAST), packages as listed",
       "source": [
