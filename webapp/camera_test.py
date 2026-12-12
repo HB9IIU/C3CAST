@@ -108,22 +108,22 @@ def judge(stats, muxrate, fps, stderr):
         return False, "no picture came out of the camera"
     low = stderr.lower()
     if "real-time buffer" in low and ("too full" in low or "dropping" in low):
-        return False, "too slow: the computer lost pictures"
+        return False, "too slow: the computer cannot encode this size live, pictures were lost"
     if stats["frames"] < MIN_FRAMES * expected:
-        return False, f"too slow: only {stats['frames']} of {expected} pictures"
+        return False, f"too slow: only {stats['frames']} of {expected} pictures were made"
     speed = stats.get("steady")
     if speed is not None and speed < MIN_SPEED:
-        return False, f"too slow: speed {speed:.2f}x"
+        return False, f"too slow: the computer works at {speed:.2f}x live speed, it needs 1x"
     rate = stats["bytes"] * 8 / stats["seconds"] if stats.get("seconds") else 0
     if rate > MAX_OVER * muxrate:
-        return False, f"too big for the channel: {round(rate / 1000)} kb/s, the limit is {round(muxrate / 1000)} kb/s"
+        return False, f"too big: the stream needs {round(rate / 1000)} kb/s, the channel carries {round(muxrate / 1000)} kb/s"
     if "muxrate" in low or "underflow" in low or "overflow" in low:
-        return False, "the stream does not fit the channel"
+        return False, "too big: the stream does not fit in the channel"
     empty = stats.get("null_pct")
     if empty is not None and empty < MIN_NULL:
-        return False, f"too little room in the channel: {empty:.1f} % empty packets, at least {MIN_NULL:g} % is needed"
-    room = f", {empty:.1f} % empty" if empty is not None else ""
-    return True, f"fast enough, {round(rate / 1000)} kb/s of {round(muxrate / 1000)} kb/s{room}"
+        return False, f"too tight: only {empty:.1f} % of the channel is left free, at least {MIN_NULL:g} % is wanted as a safety margin"
+    room = f" and {empty:.1f} % of the channel stays free" if empty is not None else ""
+    return True, f"OK: the computer keeps up{room}"
 
 
 def next_boost(boost, null_pct, video_bps, muxrate):
@@ -258,7 +258,7 @@ class CameraTest:
             if wanted <= boost + 0.02:                                  # not worth another 10 s trial
                 break
             with self.lock:
-                self.state["steps"].append({"size": "more video", "state": "run", "note": f"trying +{round((wanted - 1) * 100)} % ..."})
+                self.state["steps"].append({"size": "Sharper picture:", "state": "run", "note": f"trying {round((wanted - 1) * 100)} % more video ..."})
                 index = len(self.state["steps"]) - 1
             ok, note, found = trial(command_for, size, fps, mux, self.cancel, wanted)
             if self.cancel.is_set():
@@ -267,7 +267,10 @@ class CameraTest:
             if not ok and alive is not None and not alive():
                 self._step(index, state="fail", note="the source stopped sending")
                 return None
-            self._step(index, state="ok" if ok else "fail", note=f"+{round((wanted - 1) * 100)} % video: {note}")
+            more = round((wanted - 1) * 100)
+            self._step(index, state="ok" if ok else "fail",
+                       note=f"{more} % more video fits" + (f", {found:.1f} % of the channel stays free" if found is not None else "") if ok
+                       else f"{more} % more video does not work ({note}), not used")
             if not ok:
                 break
             if found is not None and empty is not None and found > empty - 0.5:     # the encoder did not use the extra rate: stop here
@@ -296,8 +299,9 @@ class CameraTest:
                     if boost is None:                                  # stopped, or the source went away
                         break
                     remember(codec, sr_ks, fec, size, source, boost)
-                    more = f", with {round((boost - 1) * 100)} % more video" if boost > 1.0 else ""
-                    self._set(state="done", size=size, text=f"This computer can do {size}{more}. It will be used from now on.")
+                    more = (f" The free room in the channel is used for {round((boost - 1) * 100)} % more video, for a sharper picture."
+                            if boost > 1.0 else "")
+                    self._set(state="done", size=size, text=f"This computer can do {size}.{more} It will be used from now on.")
                     return
             if self.cancel.is_set():
                 self._set(state="stopped", text="Stopped.")

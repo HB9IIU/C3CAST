@@ -43,7 +43,7 @@ class Judge(unittest.TestCase):
 
     def test_too_few_empty_packets_fails(self):
         self.assertFalse(self.good(null_pct=0.4)[0])
-        self.assertIn("too little room", self.good(null_pct=0.4)[1])
+        self.assertIn("too tight", self.good(null_pct=0.4)[1])
         self.assertTrue(self.good(null_pct=1.0)[0])
         self.assertTrue(self.good(null_pct=None)[0])                      # not measured: no verdict on it
 
