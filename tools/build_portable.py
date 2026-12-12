@@ -86,6 +86,7 @@ shutil.copy2(ROOT / "docs" / "FFMPEG-NOTICE.txt", OUT / "tools" / "ffmpeg" / "RE
 (OUT / "sounds").mkdir()                    # music for still pictures: the three soundtracks ship, users add their own
 for track in sorted((ROOT / "webapp" / "sounds").glob("soundtrack*.mp3")):
     shutil.copy2(track, OUT / "sounds" / track.name)
+shutil.copy2(ROOT / "webapp" / "sounds" / "MUSIC-LICENCE.txt", OUT / "sounds" / "MUSIC-LICENCE.txt")
 # Explicit release artwork only: never bundle private test pictures.
 SAMPLE_PICTURES = ("C3CAST flyer.png", "C3SCOPE promo.png", "Photo of the XIAO board.png", "Test card.png")      # sorted by name: the flyer is the first, so the default
 for picture in SAMPLE_PICTURES:

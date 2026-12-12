@@ -1,0 +1,10 @@
+Music in this folder
+====================
+
+soundtrack1.mp3, soundtrack2.mp3 and soundtrack3.mp3 come from Pixabay (https://pixabay.com/music/) and are used under the
+Pixabay Content License (https://pixabay.com/service/license-summary/). They are included as background music for still
+pictures in C3CAST. They are not covered by C3CAST's own licence.
+
+Under that licence you may use them in your own transmissions. You may not sell them or hand them out on their own as a music
+collection. You can remove them, or add your own files (mp3, wav, m4a, aac, ogg, opus, flac): everything in this folder is played
+in random order.

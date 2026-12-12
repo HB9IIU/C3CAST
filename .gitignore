@@ -12,6 +12,7 @@ webapp/camera_sizes.json
 webapp/sounds/*
 !webapp/sounds/.gitkeep
 !webapp/sounds/soundtrack*.mp3
+!webapp/sounds/MUSIC-LICENCE.txt
 webapp/videos/*
 !webapp/videos/.gitkeep
 captures/
