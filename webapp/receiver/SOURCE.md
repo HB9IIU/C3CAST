@@ -17,10 +17,8 @@ PicoTuner channel 2, per-receiver sound preferences, and RX 2 muted at page load
 The tuner service binary was rebuilt from the accompanying modified C# sources.
 
 The current receiver update adds `av1_ts.py`, a GPL-3.0-or-later port by QOCAST of DH1RK's
-OpenTuner AV1 converter. H.264/H.265/H.266 use C3CAST's own `tools/ffmpeg`. AV1 uses the
-development QOCAST FFmpeg in `tools/ffmpeg-av1`; its matching source, build instructions and
-licence notices have not yet been audited for distribution. Portable packaging is blocked until
-that audit is completed. QOCAST's older nonfree/FDK build is not the binary used here.
+OpenTuner AV1 converter. All codecs, AV1 included (libdav1d), use C3CAST's own `tools/ffmpeg`; its licence notice and source links are in
+`docs/FFMPEG-NOTICE.txt`.
 
 The corresponding sources of the receiver files are in source/ (map: source/SOURCES.txt).
 The DATVision executables are byte-for-byte those of DATVision 1.0.0, whose source is source/DATVision-1.0.0-source.zip.

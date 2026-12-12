@@ -114,7 +114,7 @@ def _launch(number, slot, entry, shared):
             '--service-port', str(entry['service_port']), '--ts-port', str(entry['ts_port']),
             '--ts-port2', str(entry['ts_port2']),
             '--settings', str(data / 'settings.json'), '--logs', str(data / 'logs'),
-            '--ffmpeg', str(ffmpeg), '--ffmpeg-av1', str(paths.TOOLS / 'ffmpeg-av1' / 'ffmpeg.exe'),
+            '--ffmpeg', str(ffmpeg), '--ffmpeg-av1', str(ffmpeg),            # the same ffmpeg decodes AV1 (libdav1d)
             '--tuner', slot['tuner'], '--label', slot['label']]
         if shared:
             command += ['--channel', '2', '--primary-port', str(entry['primary_port'])]

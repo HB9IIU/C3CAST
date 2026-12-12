@@ -4,7 +4,7 @@ The version lives in `webapp/version.py` (shown on the page, the setup page and 
 Version 1.0.0 is the first stable release. Subsequent features increment the minor
 version; fixes increment the patch version. Versions 0.1 to 0.4 were internal development versions.
 
-## 1.1.0 (in preparation)
+## 1.1.0 (2026-12-12)
 - **OBS as a source** - OBS Studio streams over SRT to `srt://127.0.0.1:9001`; a permanent listener shows a live preview and feeds the encoder, so OBS may stay on before and after a transmission. An **i** button explains the setup.
 - **Test my computer** (camera, OBS and SBB clock) - runs the real encoder for about 10 seconds per picture size, biggest first, without going on air, and remembers the biggest size that keeps up and fits the channel for each codec, symbol rate and FEC. A **Size table** link shows the sizes.
 - **Codec selector** - H.264, H.265, H.266 and AV1, with one picture-size table for all of them (the AV1 size limit is gone). The H.266 warning and popup, the VVC logo and the AV1 confirmation are removed.

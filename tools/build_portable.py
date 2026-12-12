@@ -3,7 +3,8 @@
     .venv-host\\Scripts\\python.exe tools\\export_firmware.py      (only if the firmware changed)
     .venv-host\\Scripts\\python.exe tools\\build_portable.py
 
-Needs pyinstaller in the venv. tools/ffmpeg/bin/ffmpeg.exe (GPL build: x265, NVENC, native AAC) is copied into the package. Before
+Needs pyinstaller in the venv. tools/ffmpeg/bin/ffmpeg.exe (GPL build: x264, x265, VVenC, SVT-AV1, dav1d, NVENC, native AAC) is copied into the package;
+it transmits, re-encodes the received picture and decodes AV1 for the receivers. Before
 the package is given to anyone, ffmpeg's matching source and notices must be added (see docs/RELEASE_CHECKLIST.md).
 """
 import shutil
@@ -29,12 +30,10 @@ data = [("webapp/templates", "templates"), ("webapp/static", "static"), ("webapp
 hidden = ["runner", "stream_tx", "clock_card", "camera", "qo100_enc", "flasher", "paths", "version",
           "receivers", "tuner_assignment", "webplayer", "tuners", "rx_status", "ts_info", "usb_devices",
           "window_session", "single_instance", "cpu_load", "tuner_access", "av1_ts", "pico_network",
-          "tx_dvbs", "tx_media", "dvbs", "dvbs2", "esp_link", "serial.tools.list_ports_windows"]
+          "tx_dvbs", "tx_media", "dvbs", "dvbs2", "esp_link", "sounds","camera_test","obs_receiver","debug", "serial.tools.list_ports_windows"]
 
 if not (ROOT / "webapp" / "firmware" / "manifest.json").is_file():
     sys.exit("run tools/export_firmware.py first")
-if not (ROOT / "tools" / "ffmpeg-av1" / "source" / "SOURCE-MANIFEST.json").is_file():
-    sys.exit("AV1 receiver FFmpeg matching source and licence audit is incomplete; see docs/RECEIVERS.md")
 # Never remove a previously tested portable folder or its user settings.
 # Keep it next to the new build as an automatic backup.
 if OUT.exists():
@@ -82,8 +81,7 @@ shutil.copy2(ROOT / "docs" / "FFMPEG-NOTICE.txt", lic / "FFmpeg-NOTICE.txt")
 shutil.copy2(ff / "buildconf.txt", lic / "buildconf.txt")
 shutil.copy2(ROOT / "docs" / "FFMPEG-THIRD-PARTY-LICENSES.txt", lic / "THIRD-PARTY-LICENSES.txt")
 shutil.copy2(ROOT / "docs" / "FFMPEG-NOTICE.txt", OUT / "tools" / "ffmpeg" / "README.txt")
-shutil.copytree(ff / "source", OUT / "tools" / "ffmpeg" / "source")      # the GPL source travels inside the package
-shutil.copytree(ROOT / "tools" / "ffmpeg-av1", OUT / "tools" / "ffmpeg-av1")
+# the old tools/ffmpeg/source holds the source of an OLDER ffmpeg build: it is not packaged; docs/FFMPEG-NOTICE.txt carries the source links and the written offer
 (OUT / "pictures").mkdir()
 (OUT / "sounds").mkdir()                    # your own music for still pictures; none is shipped
 # Explicit release artwork only: never bundle private test pictures.

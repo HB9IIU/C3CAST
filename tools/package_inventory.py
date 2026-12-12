@@ -23,10 +23,8 @@ RULES = [
     ("C3CAST.exe", "C3CAST (Python program packed with PyInstaller)", "PolyForm Noncommercial 1.0.0 (C3CAST), packages as listed",
      [f"{S}/PYTHON-PACKAGES.txt", f"{S}/esptool-5.6.0.tar.gz"], ["LICENSE", f"{S}/Python-PSF-LICENSE.txt"]),
     ("firmware/*.bin", "ESP32-DATV firmware by SP8ESA, as flashed to the board", "PolyForm Noncommercial 1.0.0", [], ["LICENSE-firmware-SP8ESA.txt"]),
-    ("tools/ffmpeg/bin/ffmpeg.exe", "ffmpeg with x264, x265, VVenC (transmit and receive)", "GPL v2 or later",
-     [f"{FFSRC}/ffmpeg-5048d707a3d57aaf91579116dbe64585a9715cd8-source.zip", f"{FFSRC}/x264-0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee-source.zip",
-      f"{FFSRC}/x265-1836f70c17cde142ac023da71a96ba9cc49c9213-source.zip", f"{FFSRC}/x265-local-build.patch",
-      f"{FFSRC}/vvenc-e0891287edc0d64de2d3977c4dbebff63fe367f9-source.zip", f"{FFSRC}/build_c3cast_ffmpeg_vvc.bat", f"{FFSRC}/ffmpeg-buildconf.txt"],
+    ("tools/ffmpeg/bin/ffmpeg.exe", "ffmpeg with x264, x265, VVenC, SVT-AV1, dav1d (transmit and receive)", "GPL v2 or later",
+     ["tools/ffmpeg/README.txt", "tools/ffmpeg/licenses/buildconf.txt"],      # source links and written offer, exact configure line
      ["tools/ffmpeg/licenses/COPYING.GPLv2", "tools/ffmpeg/licenses/x264-COPYING.txt", "tools/ffmpeg/licenses/x265-COPYING.txt",
       "tools/ffmpeg/licenses/VVenC-BSD-3-Clause-Clear.txt", "tools/ffmpeg/licenses/THIRD-PARTY-LICENSES.txt"]),
     (f"{R}/bin/datvrx.exe", "DATVision receiver (Rust)", "GPL v3", [f"{R}/source/DATVision-1.0.0-source.zip"], [f"{R}/licenses/DATVision-GPL.txt"]),

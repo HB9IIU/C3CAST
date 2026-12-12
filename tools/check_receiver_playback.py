@@ -35,7 +35,7 @@ def main():
     output.mkdir(exist_ok=True)
     tx_ff = ROOT / 'tools/ffmpeg/bin/ffmpeg.exe'
     rx_ff = tx_ff                                  # one ffmpeg for transmitting and receiving
-    av1_ff = ROOT / 'tools/ffmpeg-av1/ffmpeg.exe'
+    av1_ff = tx_ff                                 # the same ffmpeg decodes AV1 (libdav1d)
     encoders = [('h264', rx_ff, 'libx264'), ('h265', tx_ff, 'libx265'), ('h266', tx_ff, 'libvvenc'), ('av1', av1_ff, 'libsvtav1')]
     # A known pattern and tone exercise video AND audio through the complete receive pipeline.
     for name, exe, encoder in encoders:

@@ -424,7 +424,7 @@ def serve(args, bin_dir, env):
                     raise RuntimeError('Session stopped')
                 decoder = args.ffmpeg_av1 if container == 'matroska' else args.ffmpeg
                 if not decoder or not decoder.is_file():
-                    raise ValueError('AV1 decoder missing: install tools/ffmpeg-av1/ffmpeg.exe')
+                    raise ValueError('AV1 decoder missing: tools/ffmpeg/bin/ffmpeg.exe')
                 encoder = start(ffmpeg_command(decoder, container), 'mse', stdin=subprocess.PIPE, stdout=subprocess.PIPE)
                 pumps.append(threading.Thread(target=relay, args=(source, encoder.stdin, info, converter, initial), daemon=True))
                 pumps[-1].start()
