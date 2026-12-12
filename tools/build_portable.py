@@ -83,7 +83,9 @@ shutil.copy2(ROOT / "docs" / "FFMPEG-THIRD-PARTY-LICENSES.txt", lic / "THIRD-PAR
 shutil.copy2(ROOT / "docs" / "FFMPEG-NOTICE.txt", OUT / "tools" / "ffmpeg" / "README.txt")
 # the old tools/ffmpeg/source holds the source of an OLDER ffmpeg build: it is not packaged; docs/FFMPEG-NOTICE.txt carries the source links and the written offer
 (OUT / "pictures").mkdir()
-(OUT / "sounds").mkdir()                    # your own music for still pictures; none is shipped
+(OUT / "sounds").mkdir()                    # music for still pictures: the three soundtracks ship, users add their own
+for track in sorted((ROOT / "webapp" / "sounds").glob("soundtrack*.mp3")):
+    shutil.copy2(track, OUT / "sounds" / track.name)
 # Explicit release artwork only: never bundle private test pictures.
 SAMPLE_PICTURES = ("C3CAST flyer.png", "C3SCOPE promo.png", "Photo of the XIAO board.png", "Test card.png")      # sorted by name: the flyer is the first, so the default
 for picture in SAMPLE_PICTURES:
@@ -101,7 +103,7 @@ shutil.copy2(ROOT / "LICENSE.upstream", OUT / "LICENSE-firmware-SP8ESA.txt")
     "3. Pick a picture, clock or USB camera, choose frequency, symbol rate and FEC, check the Level, then press Start.\r\n"
     "\r\n"
     "Your own pictures go in the 'pictures' folder (PNG or JPG, 16:9, 1280x720 is ideal).\r\n"
-    "Music for still pictures: copy your own MP3/WAV/M4A/OGG/FLAC files into the 'sounds' folder; they play in random order.\r\n"
+    "Music for still pictures: three soundtracks are in the 'sounds' folder; add your own MP3/WAV/M4A/OGG/FLAC files or remove ours. They play in random order.\r\n"
     "Your settings are saved in config.json next to C3CAST.exe.\r\n"
     "A screenshot of the 1.0.0 interface is included as screenshot.png.\r\n"
     "Two integrated receiver panels are below the transmit controls. Connect a MiniTiouner, PicoTuner or RTL-SDR.\r\n"

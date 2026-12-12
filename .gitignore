@@ -11,6 +11,7 @@ webapp/overlays/
 webapp/camera_sizes.json
 webapp/sounds/*
 !webapp/sounds/.gitkeep
+!webapp/sounds/soundtrack*.mp3
 webapp/videos/*
 !webapp/videos/.gitkeep
 captures/

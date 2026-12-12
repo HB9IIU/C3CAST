@@ -62,7 +62,7 @@ built and tested on this XIAO. SP8ESA's own project uses an ESP32-C3 SuperMini.
 - **Flash button**: installs the firmware (SP8ESA's, with the PTT pin moved to D10) over the same USB cable. It only flashes the
   board you pick and confirm. No Arduino IDE, no PlatformIO needed to use it.
 - **Four sources**:
-  - **Picture**: a PNG or JPG. A small picture is never enlarged; it sits on a 16:9 screen with black bars. It can carry **your own music**: copy MP3, WAV, M4A, OGG or FLAC files into the `sounds` folder and they play in random order (or choose the test melody, or no sound).
+  - **Picture**: a PNG or JPG. A small picture is never enlarged; it sits on a 16:9 screen with black bars. It can carry **music**: three soundtracks are included, and you can copy your own MP3, WAV, M4A, OGG or FLAC files into the `sounds` folder and they play in random order (or choose the test melody, or no sound).
   - **SBB clock**: a live station-clock test card with test tones.
   - **USB camera**: callsign, UTC time and a scrolling text on the picture, a live **Zoom** (1 to 4 times, also on air), and an audio-delay slider for lip sync.
   - **OBS**: stream from OBS Studio to C3CAST over SRT (Settings, Stream, Custom, server `srt://127.0.0.1:9001`); the picture and sound go on air, and OBS may stay on before and after. The **i** button next to OBS explains the steps.
@@ -91,7 +91,7 @@ No installation, no Python, no drivers to set up:
 
 Start on a dummy load or an attenuator first.
 
-Your own pictures go in the `pictures` folder and your own music (MP3, WAV, M4A, OGG or FLAC) in the `sounds` folder next to the exe; press **Reload** afterwards.
+Your own pictures go in the `pictures` folder and your own music (MP3, WAV, M4A, OGG or FLAC) in the `sounds` folder next to the exe (three soundtracks are already there); press **Reload** afterwards.
 Your settings are saved in `config.json` there, and callsign, locator and clock lead time are on the **Setup** page. The **Help** button explains the rest.
 
 ## Please read before transmitting
