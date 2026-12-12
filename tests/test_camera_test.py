@@ -84,7 +84,7 @@ class SpareRoom(unittest.TestCase):
 
         def fake(command_for, size, fps, mux, cancel, boost=1.0):
             calls.append(boost)
-            return True, "OK", 25.0
+            return True, "OK", 25.0, {}
         real_trial, real_file = ct.trial, ct.FILE
         try:
             with tempfile.TemporaryDirectory() as d:
@@ -100,6 +100,43 @@ class SpareRoom(unittest.TestCase):
                     self.assertEqual(ct.remembered_boost("h265", 500, "3/4", source) > 1.0, source == "clock", source)
         finally:
             ct.trial, ct.FILE = real_trial, real_file
+
+    def run_test(self, source, results):
+        """Run a whole test with the given (passed, speed) per size; returns the final status."""
+        sizes = iter(results)
+        real_trial, real_file = ct.trial, ct.FILE
+
+        def fake(command_for, size, fps, mux, cancel, boost=1.0):
+            speed = next(sizes)
+            stats = {"frames": round(300 * min(speed, 1)), "bytes": int(mux * 10 / 8 * 0.99), "seconds": 10, "steady": speed, "stderr": ""}
+            stats["null_pct"] = 25.0
+            return (*ct.judge(stats, mux, 30, ""), 25.0, stats)
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                ct.FILE = Path(d) / "camera_sizes.json"
+                ct.trial = fake
+                t = ct.CameraTest()
+                t.start("h265", 500, "3/4", None, source)
+                t.thread.join(10)
+                return t.status(), ct.remembered("h265", 500, "3/4", source)
+        finally:
+            ct.trial, ct.FILE = real_trial, real_file
+
+    def test_a_camera_that_delivers_fewer_pictures_is_not_blamed_on_the_computer(self):
+        status, size = self.run_test("camera", [0.93, 0.94])         # same speed at the big and the next size: the camera is the limit
+        self.assertEqual((status["state"], size), ("done", "1600x900"))
+        self.assertIn("about 28 pictures per second", status["text"])
+        self.assertEqual([s["state"] for s in status["steps"]][:3], ["ok", "wait", "wait"])
+
+    def test_a_slow_computer_is_still_slow(self):
+        status, size = self.run_test("camera", [0.5, 0.7, 0.9, 1.0])      # smaller sizes get faster: the computer is the limit
+        self.assertEqual((status["state"], size), ("done", "854x480"))
+        status, size = self.run_test("camera", [0.93, 0.80, 0.97])        # speed changes with the size: the computer is the limit
+        self.assertEqual((status["state"], size), ("done", "960x540"))
+
+    def test_a_source_that_delivers_almost_nothing_fails(self):
+        status, size = self.run_test("camera", [0.3, 0.3, 0.3, 0.3, 0.3])
+        self.assertEqual(status["state"], "failed")
 
     def test_the_boost_raises_only_the_video_rate(self):
         plain = qo100_enc.source_settings("camera", 500, "3/4", "h265", None, "1280x720")

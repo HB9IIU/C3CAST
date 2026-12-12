@@ -19,7 +19,9 @@ import qo100_enc
 SIZES = ["1920x1080", "1600x900", "1280x720", "960x540", "854x480", "640x360"]
 SECONDS = 10                      # length of each trial
 MIN_SPEED = 0.95                  # encoding speed relative to real time: below this the PC cannot keep up
-MIN_FRAMES = 0.90                 # share of the expected pictures that must come out
+SAME_SPEED = 0.03                 # speeds this close at two sizes: the source, not the computer, sets the speed
+MIN_SOURCE_SPEED = 0.50           # ... but a source that delivers less than half of the pictures is not accepted
+MIN_FRAMES = 0.90                # share of the expected pictures that must come out
 MAX_OVER = 1.03                   # stream size relative to the multiplex rate: above this it overflows the channel
 MIN_NULL = 1.0                    # percent of empty packets a passing size must leave in the stream (a safety margin)
 SPARE_ABOVE = 4.0                 # more empty packets than this: the video bitrate is raised to use the room
@@ -101,18 +103,19 @@ def candidates(codec, sr_ks, fec):
     return [s for s in SIZES if int(s.split("x")[0]) <= width]
 
 
-def judge(stats, muxrate, fps, stderr):
-    """(passed, one plain sentence) from what the trial measured: frames, speed, file bytes, empty packets, ffmpeg's warnings."""
+def judge(stats, muxrate, fps, stderr, ignore_speed=False):
+    """(passed, one plain sentence) from what the trial measured: frames, speed, file bytes, empty packets, ffmpeg's warnings.
+    ignore_speed: leave out the picture count and the speed (used to see whether speed was the only thing that failed)."""
     expected = fps * SECONDS
     if stats.get("frames", 0) <= 0 or stats.get("bytes", 0) <= 0:
         return False, "no picture came out of the camera"
     low = stderr.lower()
     if "real-time buffer" in low and ("too full" in low or "dropping" in low):
         return False, "too slow: the computer cannot encode this size live, pictures were lost"
-    if stats["frames"] < MIN_FRAMES * expected:
+    if not ignore_speed and stats["frames"] < MIN_FRAMES * expected:
         return False, f"too slow: only {stats['frames']} of {expected} pictures were made"
     speed = stats.get("steady")
-    if speed is not None and speed < MIN_SPEED:
+    if not ignore_speed and speed is not None and speed < MIN_SPEED:
         return False, f"too slow: the computer works at {speed:.2f}x live speed, it needs 1x"
     rate = stats["bytes"] * 8 / stats["seconds"] if stats.get("seconds") else 0
     if rate > MAX_OVER * muxrate:
@@ -147,7 +150,7 @@ _PROGRESS = re.compile(r"^(\w+)=\s*(.*)$")
 
 def trial(command_for, size, fps, muxrate, cancel, boost=1.0):
     """Run one trial. command_for(size, boost) is the transmission command (output on stdout), or (command, feed) when the source is
-    fed from here (the clock's frames): feed(stdin, stop_event) writes them. Returns (passed, sentence, percent of empty packets or None)."""
+    fed from here (the clock's frames): feed(stdin, stop_event) writes them. Returns (passed, sentence, percent of empty packets or None, what was measured)."""
     made = command_for(size, boost)
     command, feed = made if isinstance(made, tuple) else (made, None)
     command = list(command)
@@ -180,21 +183,22 @@ def trial(command_for, size, fps, muxrate, cancel, boost=1.0):
                 break
             if time.time() - started > SECONDS + 25:
                 proc.kill()
-                return False, "the encoder did not finish in time", None
+                return False, "the encoder did not finish in time", None, {}
         done.set()
         proc.wait()
         watchdog.cancel()
         if cancel.is_set():
-            return False, "stopped", None
+            return False, "stopped", None, {}
         stats["steady"] = steady_speed(samples, fps)
         stats["bytes"] = Path(out).stat().st_size if Path(out).exists() else 0
         stats["seconds"] = SECONDS
         text = "".join(err)
         if proc.returncode and not stats.get("frames"):
             tail = [l for l in text.splitlines() if l.strip()][-1:] or ["ffmpeg stopped"]
-            return False, f"the camera could not be opened ({tail[0][:90]})", None
+            return False, f"the camera could not be opened ({tail[0][:90]})", None, {}
         stats["null_pct"] = null_share(out) if stats["bytes"] else None
-        return (*judge(stats, muxrate, fps, text), stats["null_pct"])
+        stats["stderr"] = text
+        return (*judge(stats, muxrate, fps, text), stats["null_pct"], stats)
     finally:
         try:
             os.remove(out)
@@ -260,7 +264,7 @@ class CameraTest:
                 self.state["steps"].append({"size": "Sharper picture:", "state": "run",
                                             "note": f"trying a video rate of {round(video * wanted / 1000)} kb/s instead of {round(video / 1000)} ..."})
                 index = len(self.state["steps"]) - 1
-            ok, note, found = trial(command_for, size, fps, mux, self.cancel, wanted)
+            ok, note, found, _ = trial(command_for, size, fps, mux, self.cancel, wanted)
             if self.cancel.is_set():
                 self._step(index, state="wait", note="")
                 return None
@@ -281,11 +285,12 @@ class CameraTest:
 
     def _run(self, codec, sr_ks, fec, sizes, mux, fps, command_for, source, alive, finish):
         try:
+            slow = []                                       # (index, speed) of sizes that failed ONLY on speed or picture count
             for i, size in enumerate(sizes):
                 if self.cancel.is_set():
                     break
                 self._step(i, state="run", note="trying ...")
-                ok, note, empty = trial(command_for, size, fps, mux, self.cancel)
+                ok, note, empty, stats = trial(command_for, size, fps, mux, self.cancel)
                 if self.cancel.is_set():
                     self._step(i, state="wait", note="")
                     break
@@ -294,6 +299,21 @@ class CameraTest:
                     self._set(state="failed", text="OBS stopped sending during the test. Press Start Streaming in OBS and try again.")
                     return
                 self._step(i, state="ok" if ok else "fail", note=note)
+                if not ok and source != "clock" and stats.get("frames") and judge(stats, mux, fps, stats.get("stderr", ""), ignore_speed=True)[0]:
+                    slow.append((i, stats.get("steady") or stats["frames"] / SECONDS / fps))
+                    # The same speed at a big and a smaller size: the camera (or OBS) is delivering fewer pictures than asked, not the
+                    # computer holding back (a smaller picture is easier for the computer, so its speed would have gone up).
+                    if len(slow) >= 2 and abs(slow[-1][1] - slow[-2][1]) <= SAME_SPEED and slow[-1][1] >= MIN_SOURCE_SPEED:
+                        first = slow[0][0]
+                        delivered = round(slow[-1][1] * fps)
+                        for k in range(first, i + 1):
+                            self._step(k, state="wait", note="")
+                        self._step(first, state="ok", note=f"OK: the computer keeps up. The {'camera' if source == 'camera' else 'source'} delivers about {delivered} pictures per second")
+                        remember(codec, sr_ks, fec, sizes[first], source)
+                        self._set(state="done", size=sizes[first],
+                                  text=f"This computer can do {sizes[first]}. Your {'camera' if source == 'camera' else 'source'} delivers only about {delivered} pictures per second "
+                                       f"instead of {fps}, which is why the test looked slow: the computer is not the limit. It will be used from now on.")
+                        return
                 if ok:
                     video = qo100_enc.source_settings(source, sr_ks, fec, codec, None, size)["video_bps"]
                     # Only the clock: its picture never changes, so what the test sees is what goes on air. A camera or OBS picture can get
