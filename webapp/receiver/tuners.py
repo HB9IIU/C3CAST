@@ -174,6 +174,7 @@ class QocastBackend:
         self.service_exe = Path(service_exe) if service_exe else None
         self.api_port, self.ts_port = api_port, ts_port
         self.lnb_lo, self.lnb_correction, self.lnb_power = lnb_lo, lnb_correction, lnb_power
+        self.service_offset_khz = None        # the LNB offset the running tuner service has (it is told when it changes)
         self.rf_input = 'A' if kind in ('picotuner', 'picotuner_eth') else rf_input
         self.config_dir = config_dir
         self.service = None
@@ -201,6 +202,19 @@ class QocastBackend:
             raise ValueError('Symbol rate must be 1–%d kS/s' % self.max_symbol_rate)
         return None
 
+    def apply_lnb(self):
+        """The LNB oscillator changed: the running tuner service keeps its own copy of the offset, so it is told (it retunes by itself)."""
+        if self.channel == 2:
+            return                                            # the second tuner uses the first one's service and offset
+        wanted = round((self.lnb_lo - self.lnb_correction) * 1000)
+        if wanted == self.service_offset_khz:
+            return
+        try:
+            self.api('POST', 'lnb', {'lnb_offset_khz': wanted})
+            self.service_offset_khz = wanted
+        except (ConnectionError, ValueError):
+            pass                                              # not running: the new value is written at its next start
+
     def ensure_service(self):
         try:
             if self.api('GET', 'health').get('ok'):
@@ -225,6 +239,7 @@ class QocastBackend:
                 raise ValueError('The tuner service was not found (%s). Run Build-TunerService.cmd, or give '
                                  '--service-exe.' % (self.service_exe or 'no path'))
             config = self.config_dir / 'tuner-service.json'
+            self.service_offset_khz = round((self.lnb_lo - self.lnb_correction) * 1000)
             config.write_text(json.dumps({
                 'receiver_type': self.id, 'lnb_offset_khz': round((self.lnb_lo - self.lnb_correction) * 1000),
                 'rf_input': self.rf_input, 'lnb_power': self.lnb_power, 'control_port': self.api_port,
@@ -248,6 +263,7 @@ class QocastBackend:
     def open(self, ctx, downlink_mhz, symbol_rate):
         self.check(downlink_mhz, symbol_rate)
         self.ensure_service()
+        self.apply_lnb()                                      # a LO chosen in the settings row since the service started
         try:
             deadline = time.monotonic() + 5
             while not self.api('GET', 'health').get('source_connected') and time.monotonic() < deadline:
@@ -284,7 +300,8 @@ class QocastBackend:
                 continue
             points = scaler.add(receiver.get('constellation') or []) if receiver.get('locked') else scaler.clear()
             status.set_hardware(receiver.get('locked'), receiver.get('modcod'), receiver.get('mer_db'),
-                                receiver.get('db_margin'), receiver.get('lpdc_errors'), receiver.get('rf_level_db'), points)
+                                receiver.get('db_margin'), receiver.get('lpdc_errors'), receiver.get('rf_level_db'), points,
+                                offset_hz=receiver.get('carrier_offset_hz'))
 
     def set_input(self, lnb_power, rf_input):
         """LNB voltage (off / vertical / horizontal) and RF input (A / B). A running service saves it and retunes the

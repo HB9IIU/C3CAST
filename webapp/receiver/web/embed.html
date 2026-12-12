@@ -10,8 +10,14 @@ html,body{margin:0;height:100%;background:#000;color:#e1e9ee;font:13px system-ui
 #top.open{display:flex}
 #top select{background:#15232e;color:#e1e9ee;border:1px solid #2b4558;border-radius:8px;padding:3px 8px;font:inherit;cursor:pointer}
 #tuner:disabled{opacity:1;color:#e1e9ee;background:transparent;border-color:transparent;-webkit-appearance:none;appearance:none;cursor:default;font-weight:600}
-#lnbBox,#gainBox,#rfBox{display:flex;align-items:center;gap:6px}
-#lnbBox[hidden],#gainBox[hidden],#rfBox[hidden]{display:none}
+#lnbBox,#gainBox,#rfBox,#loBox{display:flex;align-items:center;gap:6px}
+#lnbBox[hidden],#gainBox[hidden],#rfBox[hidden],#loBox[hidden]{display:none}
+#lo{width:84px;background:#15232e;color:#e1e9ee;border:1px solid #2b4558;border-radius:8px;padding:3px 8px;font:inherit}
+#loBox .unit{color:#91a7ba}
+#top #loBox label{display:inline}
+#cal{background:#15232e;color:#e1e9ee;border:1px solid #2b4558;border-radius:8px;padding:3px 10px;font:inherit;cursor:pointer}
+#cal[hidden]{display:none}
+#cal:disabled{opacity:.5;cursor:default}
 #gain{width:90px}
 #gainVal{min-width:4.2em;color:#e1e9ee}
 video{width:100%;height:100%;background:#000;display:block;object-fit:contain}
@@ -39,6 +45,8 @@ video.signal-lost{filter:brightness(.4)}
 <div id="top"><label for="tuner">Receiver</label><select id="tuner" aria-label="Receiver"></select>
 <span id="lnbBox" hidden><label for="lnb">LNB power</label><select id="lnb" title="Voltage sent up the coax to the LNB"><option value="off">LNB off</option><option value="vertical">LNB vertical</option><option value="horizontal">LNB horizontal</option></select>
 <span id="rfBox"><label for="rfin">Input</label><select id="rfin" title="Which RF input of the receiver is used"><option value="A">Input A</option><option value="B">Input B</option></select></span></span>
+<span id="loBox" hidden><label for="lo">LNB offset</label><input id="lo" type="number" min="1000" max="20000" step="0.001" title="LNB oscillator in MHz (usually 9750)" aria-label="LNB oscillator, MHz"><span class="unit">MHz</span></span>
+<button id="cal" type="button" hidden title="Listen to the beacon a few times and work out the exact LNB offset of your LNB (about 1 minute)">Measure LNB</button>
 <span id="gainBox" hidden><label for="gain">RF gain</label><input id="gain" type="range" min="0" max="28" step="1" value="22" aria-label="RF gain"><span id="gainVal"></span></span></div>
 <video id="video" playsinline></video>
 <div id="sound"><input id="volume" type="range" min="0" max="1" step="0.05" value="1" title="Volume" aria-label="Volume"><button id="mute" title="Mute / unmute" aria-label="Mute / unmute"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" fill="currentColor"/><g class="waves"><path d="M15.5 9a4 4 0 0 1 0 6"/><path d="M18 6.5a7.5 7.5 0 0 1 0 11"/></g><g class="cross"><path d="M16 9.5l5 5M21 9.5l-5 5" stroke="#ff6b6b"/></g></svg></button></div>
@@ -72,7 +80,10 @@ el('callnum').textContent=rxNumber;
 let info=null;            // the latest /status: mode, video, audio, quality
 let pendingSignal=null;   // a carrier QOCAST sent before the receiver was known
 window.spectrumSetTuned=window.spectrumSetState=window.spectrumMessage=()=>{};
+let notice=null;   // a message that stays for a few seconds, over the normal status line
+const note=(text,seconds=3)=>{notice={text,until:Date.now()+seconds*1000};status.textContent=text;};
 function renderStatus(){
+ if(notice&&Date.now()<notice.until){status.textContent=notice.text;return;}
  if(!live||!tuned)return;
  const label=tuned.centerMhz.toFixed(3)+' MHz · '+tuned.sr+' kS/s', secs=t=>((t-t0)/1000).toFixed(1)+' s';
  if(pictureAt!==null){
@@ -187,6 +198,9 @@ async function loadDevices(){
    // LNB power and RF input exist only on a MiniTiouner / PicoTuner
    el('lnbBox').hidden=!d.controls;
    if(d.controls){el('lnb').value=d.controls.lnb_power;el('rfin').value=d.controls.rf_input;}
+   // The LNB oscillator: any receiver, but not Local mode and not the second connector of a PicoTuner
+   el('loBox').hidden=el('cal').hidden=d.lnb_lo==null;
+   if(d.lnb_lo!=null&&document.activeElement!==el('lo'))el('lo').value=Number(d.lnb_lo).toFixed(3);
    // A PicoTuner's two connectors are its two receivers: no input to choose
    el('rfBox').hidden=['picotuner', 'picotuner_eth'].includes(d.selected);
    // RF gain exists only on the RTL-SDR (a MiniTiouner / PicoTuner has its own AGC)
@@ -215,6 +229,63 @@ async function sendInput(){
  shownDevices='';await loadDevices();
 }
 el('lnb').onchange=el('rfin').onchange=sendInput;
+// Measure LNB: the beacon (10491.5 MHz) is where it should be, so how far its carrier is from the tuned frequency is the
+// error of the LNB and the tuner's clock together. It is taken up in the LNB offset. The sign is not assumed: the new value is
+// tried, measured again, and kept only if the beacon came closer.
+const BEACON={centerMhz:10491.5,sr:1500};
+let calibrating=false;
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const median=values=>{const b=[...values].sort((x,y)=>x-y), m=b.length>>1;return b.length%2?b[m]:(b[m-1]+b[m])/2;};
+const hasOffset=s=>s&&s.locked&&typeof s.carrier_offset_hz==='number';
+async function readOffset(what){            // Hz, the middle of 5 readings; null when the beacon does not lock
+ const before=info&&info.session;
+ note('LNB: '+what+' - tuning the beacon...',4);
+ tune(BEACON);                               // runs as long as the stream: not awaited
+ const end=Date.now()+45000;
+ while(calibrating&&Date.now()<end&&!(info&&info.session!==before&&hasOffset(info))){await sleep(300);note('LNB: '+what+' - waiting for the beacon...',4);}
+ if(!hasOffset(info)){if(info&&info.locked)throw Error('the receiver locked but does not report the carrier offset.');return null;}
+ const readings=[];
+ for(let i=0;i<5&&calibrating;i++){await sleep(1000);if(hasOffset(info))readings.push(info.carrier_offset_hz);note('LNB: '+what+' - measuring '+(i+1)+'/5',4);}
+ return readings.length>=3?median(readings):null;
+}
+const postJson=async(path,body)=>{const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});if(!r.ok)throw Error(await r.text());return r.json();};
+el('cal').onclick=async()=>{
+ if(calibrating)return;
+ calibrating=true;el('cal').disabled=true;
+ const previous=live&&tuned&&Math.abs(tuned.centerMhz-BEACON.centerMhz)>0.01?tuned:null;
+ let message;
+ try{
+  const start=Number((await (await fetch('/devices',{cache:'no-store'})).json()).lnb_lo);
+  const first=await readOffset('measuring');
+  if(first===null)throw Error('no beacon found. Check the dish, the LNB power and the input.');
+  let best={lo:start,off:first};
+  if(Math.abs(first)>=1000){                // under 1 kHz it is right already
+   for(const sign of [1,-1]){
+    const lo=Math.round((start+sign*first/1e6)*1e4)/1e4;
+    await postJson('/lnb',{lo_mhz:lo});
+    const off=await readOffset('checking');
+    if(off!==null&&Math.abs(off)<Math.abs(best.off))best={lo,off};
+    if(off!==null&&Math.abs(off)<Math.max(1000,Math.abs(first)*0.3))break;      // close enough: the other sign is not needed
+   }
+   await postJson('/lnb',{lo_mhz:best.lo});
+  }
+  message=Math.abs(first)<1000?'LNB: already right, the beacon is '+(first/1000).toFixed(1)+' kHz off.'
+   :'LNB offset set from '+start.toFixed(3)+' to '+best.lo.toFixed(3)+' MHz. The beacon was '+(first/1000).toFixed(1)+' kHz off, now '+(best.off/1000).toFixed(1)+' kHz.';
+ }catch(e){message='LNB: '+e.message;}
+ calibrating=false;el('cal').disabled=false;
+ shownDevices='';loadDevices();
+ tune(previous||BEACON);
+ note(message,15);
+};
+el('lo').onchange=async()=>{          // the LNB offset: used from the next tuning, so a change retunes
+ const value=Number(el('lo').value);
+ try{
+  const answer=await fetch('/lnb',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lo_mhz:value})});
+  if(!answer.ok)throw Error(await answer.text());
+  el('lo').value=(await answer.json()).lo_mhz.toFixed(3);
+ }catch(e){status.textContent='LNB offset not changed: '+e.message;shownDevices='';loadDevices();return;}
+ if(live&&tuned)tune(tuned);
+};
 // RF gain (RTL-SDR): a slider over the tuner's real steps. It applies from the next tuning, so a change retunes.
 function showGain(){
  const i=Number(el('gain').value);

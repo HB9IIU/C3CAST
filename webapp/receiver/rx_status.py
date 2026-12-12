@@ -29,6 +29,7 @@ REQUIRED_ESN0 = {
     **_table("DVB-S2", "32APSK", (("3/4", 12.73), ("4/5", 13.64), ("5/6", 14.28), ("8/9", 15.69), ("9/10", 16.05))),
 }
 
+CARRIER = re.compile(r"datvrx carrier[^\d+-]*([+-]?\d+(?:\.\d+)?)")     # datvrx's tracked carrier offset in Hz (while locked, with --cells)
 REPORT_STALE_S = 3.0      # reports come every second; silence this long means no lock
 CELLS_STALE_S = 1.5       # the constellation is sent four times a second
 
@@ -48,11 +49,13 @@ class ReceiverStatus:
             self.mode = self.modulation = ''
             self.esn0 = self.required = self.margin = self.rf_level = None
             self.label = 'Es/N0'
+            self.offset_hz = None
+            self.offset_at = 0.0
             self.bad = self.lost = 0
             self.cells = ''
             self.points = collections.deque(maxlen=CONSTELLATION_POINTS)
 
-    def set_hardware(self, locked, mode, esn0, margin, bad, rf_level, points, label='MER'):
+    def set_hardware(self, locked, mode, esn0, margin, bad, rf_level, points, label='MER', offset_hz=None):
         """Status of a hardware demodulator (MiniTiouner / PicoTuner), already worked out by its own tables."""
         now = time.monotonic()
         with self.lock:
@@ -67,6 +70,8 @@ class ReceiverStatus:
             self.bad = int(bad or 0)
             self.rf_level = rf_level if isinstance(rf_level, (int, float)) else None
             self.label = label
+            self.offset_hz = offset_hz if locked and isinstance(offset_hz, (int, float)) else None   # carrier minus tuned frequency
+            self.offset_at = now
             if locked and points:
                 self.points.extend(points)
                 self.cells = ''.join('%02x%02x' % (clamp_byte(128 + 64 * i), clamp_byte(128 + 64 * q)) for i, q in self.points)
@@ -83,6 +88,10 @@ class ReceiverStatus:
         with self.lock:
             if line.startswith('datvrx cells '):
                 self.cells, self.cells_at = line[13:].strip(), now
+            elif line.startswith('datvrx carrier'):
+                found = CARRIER.match(line)
+                if found:
+                    self.offset_hz, self.offset_at = float(found.group(1)), now
             elif line.startswith('datvrx ['):
                 match = REPORT.search(line)
                 if not match:                       # still searching: no standard or Es/N0 yet
@@ -113,6 +122,7 @@ class ReceiverStatus:
                     'modulation': self.modulation if fresh else '', 'esn0': esn0, 'margin': margin,
                     'esn0_label': self.label, 'rf_level': self.rf_level if self.running and fresh else None,
                     'bad': self.bad, 'lost': self.lost,
+                    'carrier_offset_hz': self.offset_hz if locked and now - self.offset_at < REPORT_STALE_S else None,
                     'cells': self.cells if self.running and now - self.cells_at < CELLS_STALE_S else ''}
 
 

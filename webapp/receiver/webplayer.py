@@ -177,9 +177,11 @@ def serve(args, bin_dir, env):
         args.lnb_lo, args.lnb_correction, args.no_autotune, lnb_power = QO100_OFFSET_MHZ, 0.0, True, 'off'
     saved_gain = settings.get('gain')
     gain = args.gain if args.gain is not None else (saved_gain if isinstance(saved_gain, (int, float)) and 0 <= saved_gain <= 50 else 40.2)
-    backends = {'rtlsdr': RtlSdrBackend(bin_dir, args.lnb_lo, args.lnb_correction, gain)}
+    saved_lo = settings.get('lnb_lo')       # the LNB oscillator (MHz), set in the receiver's settings row
+    lnb_lo = float(saved_lo) if not args.local and isinstance(saved_lo, (int, float)) and 1000 <= saved_lo <= 20000 else args.lnb_lo
+    backends = {'rtlsdr': RtlSdrBackend(bin_dir, lnb_lo, args.lnb_correction, gain)}
     for kind in ('minitiouner', 'picotuner', 'picotuner_eth'):
-        backends[kind] = QocastBackend(kind, args.service_exe, args.service_port, args.ts_port, args.lnb_lo,
+        backends[kind] = QocastBackend(kind, args.service_exe, args.service_port, args.ts_port, lnb_lo,
                                        args.lnb_correction, lnb_power, rf_input, logs, args.channel, args.ts_port2, args.primary_port)
     if args.input_ts:
         backends['replay'] = ReplayBackend(args.input_ts, args.ffmpeg)
@@ -321,6 +323,28 @@ def serve(args, bin_dir, env):
                 save_settings()
                 print('RF gain: %.1f dB' % applied, flush=True)
                 return self.reply(200, json.dumps({'gain': applied}).encode(), 'application/json')
+            if self.path == '/lnb':              # the LNB oscillator (MHz), used from the next tuning on
+                if args.local:
+                    return self.reply(400, b'The LNB oscillator is not used in Local mode.')
+                try:
+                    length = int(self.headers.get('Content-Length', '0'))
+                    if not 0 < length <= 200:
+                        raise ValueError('bad size')
+                    wanted = float(json.loads(self.rfile.read(length))['lo_mhz'])
+                    if not 1000 <= wanted <= 20000:
+                        raise ValueError('range')
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    return self.reply(400, b'Expected {"lo_mhz": MHz between 1000 and 20000}')
+                wanted = round(wanted, 4)
+                for backend in backends.values():
+                    if hasattr(backend, 'lnb_lo'):
+                        backend.lnb_lo = wanted
+                    if hasattr(backend, 'apply_lnb'):
+                        backend.apply_lnb()
+                settings['lnb_lo'] = wanted
+                save_settings()
+                print('LNB LO: %.4f MHz' % wanted, flush=True)
+                return self.reply(200, json.dumps({'lo_mhz': wanted}).encode(), 'application/json')
             if self.path == '/input':            # LNB voltage and RF input of a MiniTiouner / PicoTuner
                 _, choice = devices()
                 if choice not in ('minitiouner', 'picotuner', 'picotuner_eth'):
@@ -367,6 +391,7 @@ def serve(args, bin_dir, env):
                     'reconnect': bool(backend and backend.reconnect),
                     'autotune': not args.no_autotune,          # the page tunes the beacon by itself once a receiver is chosen
                     'controls': {'lnb_power': backends[choice].lnb_power, 'rf_input': backends[choice].rf_input} if hardware and args.channel == 1 else None,
+                    'lnb_lo': None if args.local or args.channel == 2 else getattr(backend, 'lnb_lo', None),
                     'gain': {'value': backends['rtlsdr'].gain, 'steps': RtlSdrBackend.GAIN_STEPS} if choice == 'rtlsdr' else None,
                     }).encode(), 'application/json')
             if url.path in STATIC:

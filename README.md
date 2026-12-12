@@ -152,6 +152,7 @@ The firmware comes from the SP8ESA project, so its limits apply: see his page fo
 - **Still pictures** - never enlarged, always on a 16:9 screen, and **your own music** from the `sounds` folder in random order.
 - **Codecs** - H.264, H.265, H.266 and AV1 with one size table; the extra warnings and confirmation popups are gone.
 - **Local mode** - practise at home; the receivers hear your own transmitter.
+- **LNB offset** - each receiver has an LNB offset field (default 9750 MHz) and a **Measure LNB** button that finds the exact offset of your LNB on the QO-100 beacon.
 - **Remembered settings** - source, symbol rate, FEC, codec, level, picture and camera; the level no longer drops back to the minimum.
 - **Plain-language messages** - a message box, two live graphs and an event list while on air; the receiver panel shows one receiver when only one tuner is found.
 - **Help page** - with the pinout of the XIAO ESP32-C3 and the PTT output on D10.

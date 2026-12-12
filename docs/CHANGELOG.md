@@ -14,6 +14,7 @@ version; fixes increment the patch version. Versions 0.1 to 0.4 were internal de
 - **Remembered settings** - source, symbol rate, FEC, codec, level, picture and camera are saved at Start; the level no longer resets to the minimum.
 - **Plain-language message box**, buffer and padding graphs and an event list while on air; one receiver panel when only one tuner is found; larger centred receiver messages.
 - **Help page** with the pinout of the XIAO ESP32-C3 (PTT output on D10, RF output on the U.FL); the receiver labels on the spectrum are gone.
+- **LNB offset and Measure LNB** - each receiver has an LNB offset field (default 9750 MHz, in the receiver settings) and a **Measure LNB** button: it listens to the QO-100 beacon a few times and sets the exact offset of your LNB. Needs a receiver that reports its carrier offset (MiniTiouner, PicoTuner).
 - **New ffmpeg** with SVT-AV1 and dav1d; sample pictures renamed by content, the flyer first.
 
 ## 1.0.1 (2026-11-10)
