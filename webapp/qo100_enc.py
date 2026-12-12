@@ -161,15 +161,15 @@ def settings(sr_ks, fec, tuning=None, codec="h265"):
             "video_bps": round(video * rate), "bufsize": round(bufsize * rate), "rate": rate}
 
 
-def plan(sr_ks, fec, source, codec="h265", picture=None, size=None):
-    s = source_settings(source, sr_ks, fec, codec, picture, size)
+def plan(sr_ks, fec, source, codec="h265", picture=None, size=None, boost=1.0):
+    s = source_settings(source, sr_ks, fec, codec, picture, size, boost)
     return {"capacity_kbps": round(s["capacity"] / 1000), "mux_kbps": round(s["muxrate"] / 1000), "size": s["size"], "fps": s["fps"],
             "video_kbps": round(s["video_bps"] / 1000), "audio_kbps": s["audio_k"], "rate": s["rate"],
             "audio": "AAC-LC", "channels": s["channels"], "codec": CODECS[codec],
             "encoder": "GPU" if s["encoder"].endswith("_nvenc") else "software"}
 
 
-def source_settings(source, sr_ks, fec, codec="h265", picture=None, size=None):
+def source_settings(source, sr_ks, fec, codec="h265", picture=None, size=None, boost=1.0):
     """Encoding settings for a picture, clock or camera source. A picture (path) that is smaller than the table size is never
     enlarged: it sits at its own size on a 16:9 canvas (s["still"] == "pad"); a bigger one is shrunk to the table size ("fit").
     size: for the camera, OBS or the clock, the picture size this PC passed in the computer test (camera_test.py) instead of the table size."""
@@ -178,6 +178,10 @@ def source_settings(source, sr_ks, fec, codec="h265", picture=None, size=None):
         s["size"], s["still"] = still_size(s["size"], picture_dimensions(picture))
     if source in ("camera", "obs", "clock") and size:
         s["size"] = size
+    if source in ("camera", "obs", "clock") and boost and abs(boost - 1.0) > 1e-6:
+        # the computer test found spare room in the channel: more video bitrate (camera_test.py checked that it still fits)
+        s["video_bps"], s["bufsize"] = round(s["video_bps"] * boost), round(s["bufsize"] * boost)
+        s["rate"] = round(s["rate"] * boost, 3)
     return s
 
 

@@ -21,6 +21,11 @@ SECONDS = 10                      # length of each trial
 MIN_SPEED = 0.95                  # encoding speed relative to real time: below this the PC cannot keep up
 MIN_FRAMES = 0.90                 # share of the expected pictures that must come out
 MAX_OVER = 1.03                   # stream size relative to the multiplex rate: above this it overflows the channel
+MIN_NULL = 1.0                    # percent of empty packets a passing size must leave in the stream (a safety margin)
+SPARE_ABOVE = 4.0                 # more empty packets than this: the video bitrate is raised to use the room
+TARGET_NULL = 3.0                 # ... aiming at this share of empty packets
+SPARE_STEPS = 3                   # at most this many raises
+MAX_BOOST = 1.3                   # and at most this factor over the table video bitrate
 FILE = paths.DATA / "camera_sizes.json"
 _lock = threading.Lock()
 
@@ -38,13 +43,27 @@ def remembered(codec, sr_ks, fec, source="camera"):
         return None
 
 
-def remember(codec, sr_ks, fec, size, source="camera"):
+def remembered_boost(codec, sr_ks, fec, source="camera"):
+    """The video bitrate factor the test found room for (1 = the table rate)."""
+    try:
+        value = float(json.loads(FILE.read_text()).get(_key(codec, sr_ks, fec, source) + "|boost", 1.0))
+    except (OSError, ValueError, TypeError):
+        return 1.0
+    return value if 1.0 <= value <= MAX_BOOST else 1.0
+
+
+def remember(codec, sr_ks, fec, size, source="camera", boost=1.0):
     with _lock:
         try:
             table = json.loads(FILE.read_text())
         except (OSError, ValueError):
             table = {}
-        table[_key(codec, sr_ks, fec, source)] = size
+        key = _key(codec, sr_ks, fec, source)
+        table[key] = size
+        if boost > 1.0:
+            table[key + "|boost"] = round(boost, 3)
+        else:
+            table.pop(key + "|boost", None)
         FILE.write_text(json.dumps(table, indent=2))
 
 
@@ -54,8 +73,25 @@ def forget(codec, sr_ks, fec, source="camera"):
             table = json.loads(FILE.read_text())
         except (OSError, ValueError):
             return
-        if table.pop(_key(codec, sr_ks, fec, source), None) is not None:
+        key = _key(codec, sr_ks, fec, source)
+        if (table.pop(key, None) is not None) | (table.pop(key + "|boost", None) is not None):
             FILE.write_text(json.dumps(table, indent=2))
+
+
+def null_share(path):
+    """Percent of the transport stream's packets that are empty (null packets, PID 0x1FFF): the room left in the channel."""
+    total = nulls = 0
+    with open(path, "rb") as f:
+        while True:
+            chunk = f.read(188 * 2000)
+            usable = len(chunk) - len(chunk) % 188
+            if not usable:
+                break
+            for i in range(0, usable, 188):
+                total += 1
+                if chunk[i] == 0x47 and ((chunk[i + 1] & 0x1F) << 8 | chunk[i + 2]) == 0x1FFF:
+                    nulls += 1
+    return 100.0 * nulls / total if total else None
 
 
 def candidates(codec, sr_ks, fec):
@@ -66,7 +102,7 @@ def candidates(codec, sr_ks, fec):
 
 
 def judge(stats, muxrate, fps, stderr):
-    """(passed, one plain sentence) from what the trial measured: frames, speed, file bytes, ffmpeg's warnings."""
+    """(passed, one plain sentence) from what the trial measured: frames, speed, file bytes, empty packets, ffmpeg's warnings."""
     expected = fps * SECONDS
     if stats.get("frames", 0) <= 0 or stats.get("bytes", 0) <= 0:
         return False, "no picture came out of the camera"
@@ -83,7 +119,18 @@ def judge(stats, muxrate, fps, stderr):
         return False, f"too big for the channel: {round(rate / 1000)} kb/s, the limit is {round(muxrate / 1000)} kb/s"
     if "muxrate" in low or "underflow" in low or "overflow" in low:
         return False, "the stream does not fit the channel"
-    return True, f"fast enough, {round(rate / 1000)} kb/s of {round(muxrate / 1000)} kb/s"
+    empty = stats.get("null_pct")
+    if empty is not None and empty < MIN_NULL:
+        return False, f"too little room in the channel: {empty:.1f} % empty packets, at least {MIN_NULL:g} % is needed"
+    room = f", {empty:.1f} % empty" if empty is not None else ""
+    return True, f"fast enough, {round(rate / 1000)} kb/s of {round(muxrate / 1000)} kb/s{room}"
+
+
+def next_boost(boost, null_pct, video_bps, muxrate):
+    """The video bitrate factor for the next try, to bring the empty packets from null_pct down to TARGET_NULL; capped at MAX_BOOST.
+    The spare share of the channel (in bits) is added to the video bitrate."""
+    spare = (null_pct - TARGET_NULL) / 100 * muxrate
+    return min(MAX_BOOST, round(boost * (1 + spare / (video_bps * boost)), 3))
 
 
 def steady_speed(samples, fps):
@@ -98,10 +145,10 @@ def steady_speed(samples, fps):
 _PROGRESS = re.compile(r"^(\w+)=\s*(.*)$")
 
 
-def trial(command_for, size, fps, muxrate, cancel):
-    """Run one trial. command_for(size) is the transmission command (output on stdout), or (command, feed) when the source is
-    fed from here (the clock's frames): feed(stdin, stop_event) writes them. Returns (passed, sentence)."""
-    made = command_for(size)
+def trial(command_for, size, fps, muxrate, cancel, boost=1.0):
+    """Run one trial. command_for(size, boost) is the transmission command (output on stdout), or (command, feed) when the source is
+    fed from here (the clock's frames): feed(stdin, stop_event) writes them. Returns (passed, sentence, percent of empty packets or None)."""
+    made = command_for(size, boost)
     command, feed = made if isinstance(made, tuple) else (made, None)
     command = list(command)
     handle, out = tempfile.mkstemp(suffix=".ts", prefix="c3cast-test-")
@@ -133,20 +180,21 @@ def trial(command_for, size, fps, muxrate, cancel):
                 break
             if time.time() - started > SECONDS + 25:
                 proc.kill()
-                return False, "the encoder did not finish in time"
+                return False, "the encoder did not finish in time", None
         done.set()
         proc.wait()
         watchdog.cancel()
         if cancel.is_set():
-            return False, "stopped"
+            return False, "stopped", None
         stats["steady"] = steady_speed(samples, fps)
         stats["bytes"] = Path(out).stat().st_size if Path(out).exists() else 0
         stats["seconds"] = SECONDS
         text = "".join(err)
         if proc.returncode and not stats.get("frames"):
             tail = [l for l in text.splitlines() if l.strip()][-1:] or ["ffmpeg stopped"]
-            return False, f"the camera could not be opened ({tail[0][:90]})"
-        return judge(stats, muxrate, fps, text)
+            return False, f"the camera could not be opened ({tail[0][:90]})", None
+        stats["null_pct"] = null_share(out) if stats["bytes"] else None
+        return (*judge(stats, muxrate, fps, text), stats["null_pct"])
     finally:
         try:
             os.remove(out)
@@ -198,13 +246,43 @@ class CameraTest:
     def stop(self):
         self.cancel.set()
 
+    def _spare_room(self, codec, sr_ks, fec, size, mux, fps, command_for, alive, empty):
+        """The size passed with `empty` percent of empty packets. When that is a lot, raise the video bitrate (at most SPARE_STEPS
+        times, at most MAX_BOOST) and keep the last raise that still passes. Returns the factor (1.0 = none), or None when stopped."""
+        boost = 1.0
+        video = qo100_enc.settings(sr_ks, fec, codec=codec)["video_bps"]
+        for _ in range(SPARE_STEPS):
+            if empty is None or empty <= SPARE_ABOVE or boost >= MAX_BOOST:
+                break
+            wanted = next_boost(boost, empty, video, mux)
+            if wanted <= boost + 0.02:                                  # not worth another 10 s trial
+                break
+            with self.lock:
+                self.state["steps"].append({"size": "more video", "state": "run", "note": f"trying +{round((wanted - 1) * 100)} % ..."})
+                index = len(self.state["steps"]) - 1
+            ok, note, found = trial(command_for, size, fps, mux, self.cancel, wanted)
+            if self.cancel.is_set():
+                self._step(index, state="wait", note="")
+                return None
+            if not ok and alive is not None and not alive():
+                self._step(index, state="fail", note="the source stopped sending")
+                return None
+            self._step(index, state="ok" if ok else "fail", note=f"+{round((wanted - 1) * 100)} % video: {note}")
+            if not ok:
+                break
+            if found is not None and empty is not None and found > empty - 0.5:     # the encoder did not use the extra rate: stop here
+                boost = wanted
+                break
+            boost, empty = wanted, found
+        return boost
+
     def _run(self, codec, sr_ks, fec, sizes, mux, fps, command_for, source, alive, finish):
         try:
             for i, size in enumerate(sizes):
                 if self.cancel.is_set():
                     break
                 self._step(i, state="run", note="trying ...")
-                ok, note = trial(command_for, size, fps, mux, self.cancel)
+                ok, note, empty = trial(command_for, size, fps, mux, self.cancel)
                 if self.cancel.is_set():
                     self._step(i, state="wait", note="")
                     break
@@ -214,8 +292,12 @@ class CameraTest:
                     return
                 self._step(i, state="ok" if ok else "fail", note=note)
                 if ok:
-                    remember(codec, sr_ks, fec, size, source)
-                    self._set(state="done", size=size, text=f"This computer can do {size}. It will be used from now on.")
+                    boost = self._spare_room(codec, sr_ks, fec, size, mux, fps, command_for, alive, empty)
+                    if boost is None:                                  # stopped, or the source went away
+                        break
+                    remember(codec, sr_ks, fec, size, source, boost)
+                    more = f", with {round((boost - 1) * 100)} % more video" if boost > 1.0 else ""
+                    self._set(state="done", size=size, text=f"This computer can do {size}{more}. It will be used from now on.")
                     return
             if self.cancel.is_set():
                 self._set(state="stopped", text="Stopped.")

@@ -41,6 +41,55 @@ class Judge(unittest.TestCase):
     def test_nothing_came_out(self):
         self.assertFalse(self.good(frames=0)[0])
 
+    def test_too_few_empty_packets_fails(self):
+        self.assertFalse(self.good(null_pct=0.4)[0])
+        self.assertIn("too little room", self.good(null_pct=0.4)[1])
+        self.assertTrue(self.good(null_pct=1.0)[0])
+        self.assertTrue(self.good(null_pct=None)[0])                      # not measured: no verdict on it
+
+
+class SpareRoom(unittest.TestCase):
+    def test_null_share_counts_pid_1fff(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "x.ts"
+            null = bytes([0x47, 0x1F, 0xFF, 0x10]) + bytes(184)
+            video = bytes([0x47, 0x01, 0x00, 0x10]) + bytes(184)
+            path.write_bytes(null + video * 3)
+            self.assertAlmostEqual(ct.null_share(path), 25.0)
+            path.write_bytes(b"")
+            self.assertIsNone(ct.null_share(path))
+
+    def test_next_boost_uses_the_spare_room_and_is_capped(self):
+        # 8 % empty, aiming at 3 %: 5 % of a 1 Mb/s channel = 50 kb/s more on 800 kb/s of video
+        self.assertAlmostEqual(ct.next_boost(1.0, 8.0, 800_000, 1_000_000), 1.0625, places=3)
+        self.assertEqual(ct.next_boost(1.0, 40.0, 100_000, 1_000_000), ct.MAX_BOOST)
+        self.assertEqual(ct.next_boost(1.25, 9.0, 800_000, 1_000_000), ct.MAX_BOOST)
+
+    def test_boost_is_remembered_and_forgotten_with_the_size(self):
+        with tempfile.TemporaryDirectory() as d:
+            ct.FILE = Path(d) / "camera_sizes.json"
+            self.assertEqual(ct.remembered_boost("h265", 500, "3/4"), 1.0)
+            ct.remember("h265", 500, "3/4", "1280x720", "obs", 1.12)
+            self.assertEqual(ct.remembered_boost("h265", 500, "3/4", "obs"), 1.12)
+            self.assertEqual(ct.remembered_boost("h265", 500, "3/4"), 1.0)           # kept apart per source
+            ct.remember("h265", 500, "3/4", "1280x720", "obs")                      # a new test without a raise clears it
+            self.assertEqual(ct.remembered_boost("h265", 500, "3/4", "obs"), 1.0)
+            ct.remember("h265", 500, "3/4", "1280x720", "obs", 1.2)
+            ct.forget("h265", 500, "3/4", "obs")
+            self.assertEqual(ct.remembered_boost("h265", 500, "3/4", "obs"), 1.0)
+            self.assertIsNone(ct.remembered("h265", 500, "3/4", "obs"))
+
+    def test_the_boost_raises_only_the_video_rate(self):
+        plain = qo100_enc.source_settings("camera", 500, "3/4", "h265", None, "1280x720")
+        more = qo100_enc.source_settings("camera", 500, "3/4", "h265", None, "1280x720", 1.1)
+        self.assertEqual(more["video_bps"], round(plain["video_bps"] * 1.1))
+        self.assertEqual(more["audio_k"], plain["audio_k"])
+        self.assertEqual(more["muxrate"], plain["muxrate"])
+        still = qo100_enc.source_settings("picture", 500, "3/4", "h265", None, None, 1.1)     # pictures never use it
+        self.assertEqual(still["video_bps"], qo100_enc.source_settings("picture", 500, "3/4", "h265")["video_bps"])
+        s, cmd = stream_tx.build("camera", "", 500, "3/4", "HB9IIU", "JN36", 0, 0, "cam", "", 0, "h265", size="1280x720", boost=1.1)
+        self.assertEqual(cmd[cmd.index("-b:v") + 1], str(more["video_bps"]))
+
 
 class Sizes(unittest.TestCase):
     def test_candidates_start_at_the_table_size_and_go_down(self):

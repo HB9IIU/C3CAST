@@ -29,29 +29,29 @@ def say(text):
     print(text, flush=True)
 
 
-def source_settings(source, sr_ks, fec, codec="h265", picture=None, size=None):
+def source_settings(source, sr_ks, fec, codec="h265", picture=None, size=None, boost=1.0):
     """The clock uses QOCAST's tested tuning; pictures and the camera use the table defaults (a small picture keeps its own size)."""
-    return qo100_enc.source_settings(source, sr_ks, fec, codec, picture, size)
+    return qo100_enc.source_settings(source, sr_ks, fec, codec, picture, size, boost)
 
 
-def build(source, picture, sr_ks, fec, callsign, locator, ahead, start_time, camera="", mic="", delay_ms=0, codec="h265", separate_audio=False, look=None, obs_input="", size=None, sound="melody", zoom=1.0):
+def build(source, picture, sr_ks, fec, callsign, locator, ahead, start_time, camera="", mic="", delay_ms=0, codec="h265", separate_audio=False, look=None, obs_input="", size=None, sound="melody", zoom=1.0, boost=1.0):
     """Return (settings, ffmpeg command) for the source. The clock takes raw frames on stdin; a picture or the
     camera is read by ffmpeg itself."""
     provider = f"{version.APP_NAME} @ {locator}"        # what receivers show as "Provider"
     if source == "camera":
         import camera as cam
-        s = source_settings(source, sr_ks, fec, codec, None, size)
+        s = source_settings(source, sr_ks, fec, codec, None, size, boost)
         inputs, vf, audio_filter = cam.inputs_and_filter(camera, mic, s["size"], s["fps"], callsign, delay_ms, separate_audio, look, zoom)
         return s, qo100_enc.ffmpeg_command(s, inputs, callsign, provider, video_filter=vf, audio_filter=audio_filter, interactive=True)
     if source == "obs":
         # OBS's picture and sound come from the permanent listener (obs_receiver) through a local relay: decode, scale to the TX size, re-encode
-        s = source_settings(source, sr_ks, fec, codec, None, size)
+        s = source_settings(source, sr_ks, fec, codec, None, size, boost)
         w, h = s["size"].split("x")
         inputs = ["-probesize", "1000000", "-analyzeduration", "1000000", "-i", obs_input]
         vf = f"fps={s['fps']},scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1"
         return s, qo100_enc.ffmpeg_command(s, inputs, callsign, provider, video_filter=vf, audio_filter="aresample=async=1")
     if source == "clock":
-        s = source_settings(source, sr_ks, fec, codec, None, size)
+        s = source_settings(source, sr_ks, fec, codec, None, size, boost)
         clock_card.CLOCK_AHEAD_SECONDS = ahead
         inputs = ["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{clock_card.WIDTH}x{clock_card.HEIGHT}",
                   "-framerate", str(s["fps"]), "-i", "-",
@@ -109,6 +109,7 @@ def main(argv=None):
     ap.add_argument("--no-banner", action="store_true", help="camera: no top band with callsign and clock")
     ap.add_argument("--local-time", action="store_true", help="camera: the clock shows local time instead of UTC")
     ap.add_argument("--size", default="", help="camera, obs or clock: picture size this PC passed in the computer test (default: the table size)")
+    ap.add_argument("--boost", type=float, default=1.0, help="camera, obs or clock: video bitrate factor the computer test found room for (default 1)")
     ap.add_argument("--obs-input", default="", help="obs: the local relay the OBS picture comes from")
     ap.add_argument("--separate-audio", action="store_true", help="camera: the sound is from another device than the camera's own microphone")
     ap.add_argument("--zoom", type=float, default=1.0, help="camera: digital zoom at the start (it can be changed live: 'zoom 2.5' on this program's standard input)")
@@ -153,7 +154,7 @@ def main(argv=None):
         return 1
     if a.sound == "random" and not sounds.list_sounds(a.sounds or None):
         a.sound = "melody"                                  # no music files: the test melody, as before
-    s = source_settings(a.source, sr_ks, a.fec, a.codec, a.picture if a.source == "picture" else None, a.size or None)
+    s = source_settings(a.source, sr_ks, a.fec, a.codec, a.picture if a.source == "picture" else None, a.size or None, a.boost)
     runner = subprocess.Popen(
         [*paths.worker_cmd("runner"), "--port", a.port, "--freq", a.freq, "--baud", str(a.baud),
          "--dvbs2", "--mod", "qpsk", "--fec", a.fec, "--ts", "-", "--amp", str(a.amp), "--seconds", str(a.seconds),
@@ -176,7 +177,7 @@ def main(argv=None):
         else:
             start_time = time.time() + 0.5
             s, command = build(a.source, a.picture, sr_ks, a.fec, a.callsign, a.locator, a.ahead, start_time, a.camera, a.mic, a.delay, a.codec, a.separate_audio,
-                               {"marquee": not a.no_marquee, "banner": not a.no_banner, "local_time": a.local_time}, a.obs_input, a.size or None, a.sound, a.zoom)
+                               {"marquee": not a.no_marquee, "banner": not a.no_banner, "local_time": a.local_time}, a.obs_input, a.size or None, a.sound, a.zoom, a.boost)
             if a.codec == "h266":
                 say("H.266: encoder warming up; the transmitter sends null packets until video arrives. Real-time performance is experimental.")
             if debug.DEBUG:

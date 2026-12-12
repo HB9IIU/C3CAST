@@ -818,17 +818,17 @@ def api_camera_test_start():
     import stream_tx
     setup = get_setup()
 
-    def command_for(size):
+    def command_for(size, boost=1.0):
         if source == "clock":                # C3CAST draws the clock frames itself: the trial feeds them like a transmission
             import clock_card
             start = time.time() + 0.5
-            s, cmd = stream_tx.build("clock", "", sr // 1000, fec, setup["callsign"], setup["locator"], setup["clock_ahead"], start, codec=codec, size=size)
+            s, cmd = stream_tx.build("clock", "", sr // 1000, fec, setup["callsign"], setup["locator"], setup["clock_ahead"], start, codec=codec, size=size, boost=boost)
             return cmd, clock_card.frame_feeder(clock_card.ClockRenderer(setup["callsign"], setup["locator"]), start, s["fps"])
         if source == "obs":                  # the relay forwards the OBS picture and sound to this trial's port
             return stream_tx.build("obs", "", sr // 1000, fec, setup["callsign"], setup["locator"], 0, 0, codec=codec,
-                                   obs_input=obs.allocate_tx_input(), size=size)[1]
+                                   obs_input=obs.allocate_tx_input(), size=size, boost=boost)[1]
         return stream_tx.build("camera", "", sr // 1000, fec, setup["callsign"], setup["locator"], 0, 0, chosen["name"], "", 0, codec, False,
-                               look_of(setup), "", size)[1]
+                               look_of(setup), "", size, boost=boost)[1]
     try:
         camtest.start(codec, sr // 1000, fec, command_for, source,
                       alive=(lambda: obs.connected) if source == "obs" else None,
@@ -989,7 +989,8 @@ def api_plan():
         picture = str(PICTURES / name) if source == "picture" and name in list_pictures() else None
         codec = request.args.get("codec", "h265")
         tested = camera_test.remembered(codec, sr // 1000, fec, source) if source in ("camera", "obs", "clock") else None
-        return jsonify({**qo100_enc.plan(sr // 1000, fec, source, codec, picture, tested), "tested": bool(tested)})
+        boost = camera_test.remembered_boost(codec, sr // 1000, fec, source) if tested else 1.0
+        return jsonify({**qo100_enc.plan(sr // 1000, fec, source, codec, picture, tested, boost), "tested": bool(tested)})
     except ValueError:
         abort(400)
 
@@ -1106,7 +1107,7 @@ def api_start():
         cmd = [*paths.worker_cmd("stream_tx"), "--source", source, "--codec", codec,
                "--picture", str(PICTURES / name) if source == "picture" else "",
                *(["--sound", sound, "--sounds", str(sounds.SOUNDS)] if source == "picture" else []),
-               "--camera", camera_name, "--mic", mic, *(["--zoom", f"{saved_zoom(camera_name):g}"] if source == "camera" else []), *(["--size", tested] if tested else []), "--delay", str(delay), *(["--separate-audio"] if separate_audio else []), *([] if setup["marquee"] else ["--no-marquee"]),
+               "--camera", camera_name, "--mic", mic, *(["--zoom", f"{saved_zoom(camera_name):g}"] if source == "camera" else []), *(["--size", tested, "--boost", f"{camera_test.remembered_boost(codec, sr // 1000, fec, source):g}"] if tested else []), "--delay", str(delay), *(["--separate-audio"] if separate_audio else []), *([] if setup["marquee"] else ["--no-marquee"]),
                *([] if setup["banner"] else ["--no-banner"]), *(["--local-time"] if setup["local_time"] else []),
                "--port", port, "--freq", freq, "--baud", str(sr), "--fec", fec, "--amp", str(level),
                *(["--obs-input", obs_input] if obs_input else []), "--seconds", str(MAX_SECONDS), "--callsign", setup["callsign"], "--locator", setup["locator"],
