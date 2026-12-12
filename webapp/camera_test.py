@@ -246,11 +246,10 @@ class CameraTest:
     def stop(self):
         self.cancel.set()
 
-    def _spare_room(self, codec, sr_ks, fec, size, mux, fps, command_for, alive, empty):
+    def _spare_room(self, video, size, mux, fps, command_for, alive, empty):
         """The size passed with `empty` percent of empty packets. When that is a lot, raise the video bitrate (at most SPARE_STEPS
         times, at most MAX_BOOST) and keep the last raise that still passes. Returns the factor (1.0 = none), or None when stopped."""
         boost = 1.0
-        video = qo100_enc.settings(sr_ks, fec, codec=codec)["video_bps"]
         for _ in range(SPARE_STEPS):
             if empty is None or empty <= SPARE_ABOVE or boost >= MAX_BOOST:
                 break
@@ -258,7 +257,8 @@ class CameraTest:
             if wanted <= boost + 0.02:                                  # not worth another 10 s trial
                 break
             with self.lock:
-                self.state["steps"].append({"size": "Sharper picture:", "state": "run", "note": f"trying {round((wanted - 1) * 100)} % more video ..."})
+                self.state["steps"].append({"size": "Sharper picture:", "state": "run",
+                                            "note": f"trying a video rate of {round(video * wanted / 1000)} kb/s instead of {round(video / 1000)} ..."})
                 index = len(self.state["steps"]) - 1
             ok, note, found = trial(command_for, size, fps, mux, self.cancel, wanted)
             if self.cancel.is_set():
@@ -267,10 +267,10 @@ class CameraTest:
             if not ok and alive is not None and not alive():
                 self._step(index, state="fail", note="the source stopped sending")
                 return None
-            more = round((wanted - 1) * 100)
+            rate = f"video rate {round(video * wanted / 1000)} kb/s instead of {round(video / 1000)}"
             self._step(index, state="ok" if ok else "fail",
-                       note=f"{more} % more video fits" + (f", {found:.1f} % of the channel stays free" if found is not None else "") if ok
-                       else f"{more} % more video does not work ({note}), not used")
+                       note=f"{rate} fits" + (f", {found:.1f} % of the channel stays free" if found is not None else "") if ok
+                       else f"{rate} does not work ({note}), not used")
             if not ok:
                 break
             if found is not None and empty is not None and found > empty - 0.5:     # the encoder did not use the extra rate: stop here
@@ -295,12 +295,13 @@ class CameraTest:
                     return
                 self._step(i, state="ok" if ok else "fail", note=note)
                 if ok:
-                    boost = self._spare_room(codec, sr_ks, fec, size, mux, fps, command_for, alive, empty)
+                    video = qo100_enc.source_settings(source, sr_ks, fec, codec, None, size)["video_bps"]
+                    boost = self._spare_room(video, size, mux, fps, command_for, alive, empty)
                     if boost is None:                                  # stopped, or the source went away
                         break
                     remember(codec, sr_ks, fec, size, source, boost)
-                    more = (f" The free room in the channel is used for {round((boost - 1) * 100)} % more video, for a sharper picture."
-                            if boost > 1.0 else "")
+                    more = (f" The video rate is raised from {round(video / 1000)} to {round(video * boost / 1000)} kb/s to use the free room "
+                            f"in the channel, for a sharper picture." if boost > 1.0 else "")
                     self._set(state="done", size=size, text=f"This computer can do {size}.{more} It will be used from now on.")
                     return
             if self.cancel.is_set():
