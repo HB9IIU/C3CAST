@@ -34,7 +34,7 @@ def source_settings(source, sr_ks, fec, codec="h265", picture=None, size=None, b
     return qo100_enc.source_settings(source, sr_ks, fec, codec, picture, size, boost)
 
 
-def build(source, picture, sr_ks, fec, callsign, locator, ahead, start_time, camera="", mic="", delay_ms=0, codec="h265", separate_audio=False, look=None, obs_input="", size=None, sound="melody", zoom=1.0, boost=1.0):
+def build(source, picture, sr_ks, fec, callsign, locator, ahead, start_time, camera="", mic="", delay_ms=0, codec="h265", separate_audio=False, look=None, obs_input="", size=None, sound="melody", zoom=1.0, boost=1.0, exact=False):
     """Return (settings, ffmpeg command) for the source. The clock takes raw frames on stdin; a picture or the
     camera is read by ffmpeg itself."""
     provider = f"{version.APP_NAME} @ {locator}"        # what receivers show as "Provider"
@@ -57,7 +57,9 @@ def build(source, picture, sr_ks, fec, callsign, locator, ahead, start_time, cam
                   "-framerate", str(s["fps"]), "-i", "-",
                   "-re", "-f", "lavfi", "-i", f"aevalsrc='{clock_card.tone_expression(start_time)}':s=48000:c=mono"]
         return s, qo100_enc.ffmpeg_command(s, inputs, callsign, provider)
-    s = source_settings(source, sr_ks, fec, codec, picture)
+    s = source_settings(source, sr_ks, fec, codec, picture, size)
+    if exact and size:                                  # the computer test: this very canvas size, whatever the picture's own size
+        s["size"], s["still"] = size, "fit"
     w, h = s["size"].split("x")
     audio = {"random": ["-re", "-f", "s16le", "-ar", "48000", "-ac", "2", "-i", "-"],              # music files, fed through stdin
              "none": ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono"]}.get(
@@ -108,7 +110,7 @@ def main(argv=None):
     ap.add_argument("--no-marquee", action="store_true", help="camera: no scrolling text and band at the bottom of the picture")
     ap.add_argument("--no-banner", action="store_true", help="camera: no top band with callsign and clock")
     ap.add_argument("--local-time", action="store_true", help="camera: the clock shows local time instead of UTC")
-    ap.add_argument("--size", default="", help="camera, obs or clock: picture size this PC passed in the computer test (default: the table size)")
+    ap.add_argument("--size", default="", help="picture, camera, obs or clock: picture size this PC passed in the computer test (default: the table size)")
     ap.add_argument("--boost", type=float, default=1.0, help="camera, obs or clock: video bitrate factor the computer test found room for (default 1)")
     ap.add_argument("--obs-input", default="", help="obs: the local relay the OBS picture comes from")
     ap.add_argument("--separate-audio", action="store_true", help="camera: the sound is from another device than the camera's own microphone")

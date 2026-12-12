@@ -215,6 +215,29 @@ class Sizes(unittest.TestCase):
             self.assertEqual(cmd[cmd.index("-s") + 1] if "-s" in cmd[cmd.index("-c:v"):] else "", "1280x720")
             self.assertEqual(client.get("/api/size-table?source=clock&codec=h265").status_code, 200)
 
+    def test_picture_size_is_remembered_and_caps_the_pictures(self):
+        with tempfile.TemporaryDirectory() as d:
+            ct.FILE = Path(d) / "camera_sizes.json"
+            ct.remember("h265", 500, "3/4", "960x540", "picture")
+            self.assertIsNone(ct.remembered("h265", 500, "3/4"))                     # kept apart from the camera
+            client = web.app.test_client()
+            name = web.list_pictures()[0]
+            plan = client.get(f"/api/plan?sr=500000&fec=3/4&source=picture&codec=h265&picture={name}").get_json()
+            self.assertTrue(plan["tested"])
+            self.assertEqual(plan["tested_size"], "960x540")
+            self.assertLessEqual(int(plan["size"].split("x")[0]), 960)               # never bigger than the tested size
+            big = qo100_enc.source_settings("picture", 500, "3/4", "h265", None, "960x540")
+            self.assertEqual(big["size"], "960x540")
+            s, cmd = stream_tx.build("picture", str(web.PICTURES / name), 500, "3/4", "HB9IIU", "JN36", 0, 0, codec="h265", size="854x480", exact=True)
+            self.assertEqual(s["size"], "854x480")
+            self.assertIn("scale=854:480", cmd[cmd.index("-vf") + 1])
+            client.post("/api/camera-test/forget", json={"source": "picture", "codec": "h265", "sr": 500000, "fec": "3/4"})
+            self.assertIsNone(ct.remembered("h265", 500, "3/4", "picture"))
+
+    def test_picture_test_needs_a_known_picture(self):
+        r = web.app.test_client().post("/api/camera-test/start", json={"source": "picture", "codec": "h265", "sr": 500000, "fec": "3/4", "picture": "nope.png"})
+        self.assertEqual(r.status_code, 400)
+
     def test_obs_test_needs_a_connected_obs(self):
         r = web.app.test_client().post("/api/camera-test/start", json={"source": "obs", "codec": "h265", "sr": 500000, "fec": "3/4"})
         self.assertEqual(r.status_code, 409)

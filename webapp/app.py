@@ -795,7 +795,7 @@ def api_camera_test_start():
         sr, fec = int(d["sr"]), d["fec"]
     except (KeyError, TypeError, ValueError):
         return jsonify(error="bad request"), 400
-    if codec not in qo100_enc.CODECS or sr not in SYMBOL_RATES or fec not in FECS or source not in ("camera", "obs", "clock"):
+    if codec not in qo100_enc.CODECS or sr not in SYMBOL_RATES or fec not in FECS or source not in ("camera", "obs", "clock", "picture"):
         return jsonify(error="value outside the allowed list"), 400
     chosen = next((c for c in camera.cameras() if c["name"] == d.get("camera")), None) if source == "camera" else None
     if source == "camera" and chosen is None:
@@ -815,10 +815,23 @@ def api_camera_test_start():
     if source == "camera":
         camera.stop_previews()
         time.sleep(0.5)                      # let DirectShow release the camera
+    picture_name = d.get("picture", "")
+    sound = d.get("sound", "melody")
+    if source == "picture":
+        if picture_name not in list_pictures():
+            return jsonify(error="unknown picture: choose a picture first"), 400
+        if sound not in ("random", "melody", "none"):
+            return jsonify(error="unknown sound choice"), 400
+        if sound == "random" and not sounds.list_sounds():
+            sound = "melody"
     import stream_tx
     setup = get_setup()
 
     def command_for(size, boost=1.0):
+        if source == "picture":              # the chosen picture and soundtrack, at exactly this canvas size
+            cmd = stream_tx.build("picture", str(PICTURES / picture_name), sr // 1000, fec, setup["callsign"], setup["locator"], 0, 0,
+                                  codec=codec, size=size, sound=sound, exact=True)[1]
+            return (cmd, sounds.feeder(None, qo100_enc.ffmpeg_path(codec))) if sound == "random" else cmd
         if source == "clock":                # C3CAST draws the clock frames itself: the trial feeds them like a transmission
             import clock_card
             start = time.time() + 0.5
@@ -970,7 +983,7 @@ def api_bandplan():
 def api_size_table():
     """The picture sizes for one codec: per symbol rate and FEC the table size, and the size this PC passed in the camera test (if any)."""
     codec, source = request.args.get("codec", "h265"), request.args.get("source", "camera")
-    if codec not in qo100_enc.CODECS or source not in ("camera", "obs", "clock"):
+    if codec not in qo100_enc.CODECS or source not in ("camera", "obs", "clock", "picture"):
         abort(400)
     rates = sorted({sr for sr, _ in qo100_enc.QO100})
     fecs = list(dict.fromkeys(fec for _, fec in qo100_enc.QO100))
@@ -988,9 +1001,9 @@ def api_plan():
         name = request.args.get("picture", "")
         picture = str(PICTURES / name) if source == "picture" and name in list_pictures() else None
         codec = request.args.get("codec", "h265")
-        tested = camera_test.remembered(codec, sr // 1000, fec, source) if source in ("camera", "obs", "clock") else None
+        tested = camera_test.remembered(codec, sr // 1000, fec, source) if source in ("camera", "obs", "clock", "picture") else None
         boost = camera_test.remembered_boost(codec, sr // 1000, fec, source) if tested else 1.0
-        return jsonify({**qo100_enc.plan(sr // 1000, fec, source, codec, picture, tested, boost), "tested": bool(tested)})
+        return jsonify({**qo100_enc.plan(sr // 1000, fec, source, codec, picture, tested, boost), "tested": bool(tested), "tested_size": tested})
     except ValueError:
         abort(400)
 
@@ -1102,7 +1115,7 @@ def api_start():
                           "sr": sr, "fec": fec, "level": level, "freq": freq, "codec": codec}
     try:
         setup = get_setup()
-        tested = camera_test.remembered(codec, sr // 1000, fec, source) if source in ("camera", "obs", "clock") else None
+        tested = camera_test.remembered(codec, sr // 1000, fec, source) if source in ("camera", "obs", "clock", "picture") else None
         obs_input = obs.allocate_tx_input() if source == "obs" else ""   # the relay forwards to this transmission from now on
         cmd = [*paths.worker_cmd("stream_tx"), "--source", source, "--codec", codec,
                "--picture", str(PICTURES / name) if source == "picture" else "",

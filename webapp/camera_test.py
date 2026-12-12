@@ -299,7 +299,7 @@ class CameraTest:
                     self._set(state="failed", text="OBS stopped sending during the test. Press Start Streaming in OBS and try again.")
                     return
                 self._step(i, state="ok" if ok else "fail", note=note)
-                if not ok and source != "clock" and stats.get("frames") and judge(stats, mux, fps, stats.get("stderr", ""), ignore_speed=True)[0]:
+                if not ok and source in ("camera", "obs") and stats.get("frames") and judge(stats, mux, fps, stats.get("stderr", ""), ignore_speed=True)[0]:
                     slow.append((i, stats.get("steady") or stats["frames"] / SECONDS / fps))
                     # The same speed at a big and a smaller size: the camera (or OBS) is delivering fewer pictures than asked, not the
                     # computer holding back (a smaller picture is easier for the computer, so its speed would have gone up).

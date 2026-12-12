@@ -175,7 +175,10 @@ def source_settings(source, sr_ks, fec, codec="h265", picture=None, size=None, b
     size: for the camera, OBS or the clock, the picture size this PC passed in the computer test (camera_test.py) instead of the table size."""
     s = settings(sr_ks, fec, clock_tuning(sr_ks, fec) if source == "clock" else None, codec)
     if source == "picture" and picture:
-        s["size"], s["still"] = still_size(s["size"], picture_dimensions(picture))
+        # size: the biggest picture size this PC passed in the computer test; a bigger picture is shrunk to it, a smaller one keeps its own size
+        s["size"], s["still"] = still_size(size or s["size"], picture_dimensions(picture))
+    elif source == "picture" and size:
+        s["size"] = size
     if source in ("camera", "obs", "clock") and size:
         s["size"] = size
     if source in ("camera", "obs", "clock") and boost and abs(boost - 1.0) > 1e-6:

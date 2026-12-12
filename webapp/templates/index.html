@@ -185,6 +185,13 @@
             <button id="ckTestReset" class="btn d-none" type="button" title="Use the table size again">Reset</button>
           </div>
         </div>
+        <div class="field d-none" id="pictureBox">
+          <div class="row" style="gap:.5rem">
+            <button id="picTestBtn" class="btn" type="button" title="Find the biggest picture size this computer can encode live with this picture and soundtrack for the chosen codec, symbol rate and FEC">Test my computer</button>
+            <span id="picTestNote" class="hint" style="margin:0;flex:1"></span>
+            <button id="picTestReset" class="btn d-none" type="button" title="Use the table size again">Reset</button>
+          </div>
+        </div>
         <select id="picture" class="d-none" aria-hidden="true"></select>      <!-- holds the chosen picture; the arrows below pick it -->
         <div class="field d-none" id="cameraBox">
           <select id="camera"></select>
@@ -532,12 +539,12 @@ async function pollTest() {
   renderTest(s);
   if (s.state === 'running') testTimer = setTimeout(pollTest, 1000);
 }
-const testSource = () => isObs() ? 'obs' : isClock() ? 'clock' : 'camera';
+const testSource = () => isObs() ? 'obs' : isClock() ? 'clock' : isCamera() ? 'camera' : 'picture';
 async function startTest() {
   const source = testSource();
   testing = true;
-  $('ctTitle').textContent = {obs: 'Testing this computer with OBS', clock: 'Testing this computer with the SBB clock'}[source] || 'Testing this computer with the camera';
-  $('ctSource').textContent = {obs: 'OBS picture', clock: 'SBB clock picture'}[source] || 'camera';
+  $('ctTitle').textContent = {obs: 'Testing this computer with OBS', clock: 'Testing this computer with the SBB clock', picture: 'Testing this computer with the picture and music'}[source] || 'Testing this computer with the camera';
+  $('ctSource').textContent = {obs: 'OBS picture', clock: 'SBB clock picture', picture: 'chosen picture and soundtrack'}[source] || 'camera';
   $('ctSpare').classList.toggle('d-none', source !== 'clock');   // only the clock's picture never changes, so only it gets the sharper picture
   if (source === 'camera') setPreview('');           // the test needs the camera
   $('camTest').classList.remove('d-none');
@@ -545,7 +552,7 @@ async function startTest() {
   $('ctWhat').textContent = `${CT_CODEC[selectedCodec()]} · ${val('sr') / 1000} kS/s · FEC ${val('fec')}`;
   $('ctSteps').innerHTML = '';
   $('ctStop').classList.remove('d-none'); $('ctClose').classList.add('d-none'); $('ctBar').classList.remove('d-none');
-  const r = await post('/api/camera-test/start', {source, camera: $('camera').value, codec: selectedCodec(), sr: +val('sr'), fec: val('fec')});
+  const r = await post('/api/camera-test/start', {source, camera: $('camera').value, picture: $('picture').value, sound: $('sound').value || 'melody', codec: selectedCodec(), sr: +val('sr'), fec: val('fec')});
   if (!r.ok) { $('ctResult').textContent = r.data.error || 'The test could not start.'; $('ctBar').classList.add('d-none'); $('ctStop').classList.add('d-none'); $('ctClose').classList.remove('d-none'); return; }
   renderTest(r.data);
   testTimer = setTimeout(pollTest, 1000);
@@ -553,6 +560,7 @@ async function startTest() {
 $('camTestBtn').onclick = startTest;
 $('obsTestBtn').onclick = startTest;
 $('ckTestBtn').onclick = startTest;
+$('picTestBtn').onclick = startTest;
 $('ctStop').onclick = () => post('/api/camera-test/stop');
 $('ctClose').onclick = () => {
   clearTimeout(testTimer);
@@ -565,6 +573,7 @@ const resetTest = async () => { await post('/api/camera-test/forget', {source: t
 $('camTestReset').onclick = resetTest;
 $('obsTestReset').onclick = resetTest;
 $('ckTestReset').onclick = resetTest;
+$('picTestReset').onclick = resetTest;
 
 async function showSizeTable() {
   const r = await (await fetch('/api/size-table?source=' + testSource() + '&codec=' + selectedCodec())).json();
@@ -651,6 +660,7 @@ function showPreview() {
   $('screenTag').classList.toggle('d-none', isCamera() || isObs());
   $('obsBox').classList.toggle('d-none', !isObs());
   $('clockBox').classList.toggle('d-none', !isClock());
+  $('pictureBox').classList.toggle('d-none', val('source') !== 'picture');
   $('cameraBox').classList.toggle('d-none', !isCamera());
   $('reload').classList.toggle('d-none', isClock() || isObs());
   $('pictureHelp').classList.toggle('d-none', val('source') !== 'picture');
@@ -695,9 +705,11 @@ async function updatePlan() {
   $('camTestNote').innerHTML = isCamera() ? note : '';
   $('obsTestNote').innerHTML = isObs() ? note : '';
   $('ckTestNote').innerHTML = isClock() ? note : '';
+  $('picTestNote').innerHTML = val('source') === 'picture' ? (p.tested ? `Tested on this computer: pictures up to ${p.tested_size} are used. ${link('Size table')}` : note) : '';
   $('camTestReset').classList.toggle('d-none', !(isCamera() && p.tested));
   $('obsTestReset').classList.toggle('d-none', !(isObs() && p.tested));
   $('ckTestReset').classList.toggle('d-none', !(isClock() && p.tested));
+  $('picTestReset').classList.toggle('d-none', !(val('source') === 'picture' && p.tested));
   $('pVideo').textContent = `${p.video_kbps} kb/s`;
   $('pAudio').textContent = `${p.audio} ${p.audio_kbps}k ${p.channels === 1 ? 'mono' : 'stereo'}`;
   $('pAudio').title = 'sound: ' + (isClock() ? 'clock tones' : isCamera() ? 'camera microphone' : isObs() ? 'OBS sound' : ({random: 'random music', none: 'silence'}[$('sound').value] || 'test melody'));
@@ -732,7 +744,7 @@ function updateButtons(state) {
   $('recheck').disabled = busy || flashing;
   $('flashBtn').disabled = busy || flashing;
   const silent = $('audio').value === 'none';           // no sound: nothing to delay
-  document.querySelectorAll('input[name=sr], input[name=fec], input[name=source], #level, #limitsBtn, #picture, #picPrev, #picNext, #camera, #audio, #delaySlider, #sound, #camTestBtn, #camTestReset, #obsTestReset, #ckTestBtn, #ckTestReset, #reload, #freq, input[name=codec]').forEach(e => e.disabled = busy || (silent && e.id === 'delaySlider'));
+  document.querySelectorAll('input[name=sr], input[name=fec], input[name=source], #level, #limitsBtn, #picture, #picPrev, #picNext, #camera, #audio, #delaySlider, #sound, #camTestBtn, #camTestReset, #obsTestReset, #ckTestBtn, #ckTestReset, #picTestBtn, #picTestReset, #reload, #freq, input[name=codec]').forEach(e => e.disabled = busy || (silent && e.id === 'delaySlider'));
   $('obsTestBtn').disabled = busy || !obsConnected;     // needs OBS streaming
   window.QO_LOCKED = busy || flashing;
 }
