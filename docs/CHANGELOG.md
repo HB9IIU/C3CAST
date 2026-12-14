@@ -13,7 +13,7 @@ version; fixes increment the patch version. Versions 0.1 to 0.4 were internal de
 - **Test my computer raises the bitrate for OBS** - after the picture size it raises the video bitrate 5 % at a time (at most 30 %) while at least
   5 % of the channel stays free, and keeps the last good step. Keep the busiest scene playing during the test.
 - **Spectrum** - the vertical scale follows the strongest signal, so a strong signal is no longer cut off at the top.
-- **MiniTiouner Pro 2** - opening the second tuner is retried; the TS1 port is no longer counted as a separate tuner.
+- **MiniTiouner Pro 2** - opening the second tuner is retried; the TS1 port is no longer counted as a separate tuner. Thank you, Freddy, for testing!
 - **FEC 3/5** is no longer offered for transmitting. The receivers still receive it.
 
 ## 1.1.0 (2026-12-12)
