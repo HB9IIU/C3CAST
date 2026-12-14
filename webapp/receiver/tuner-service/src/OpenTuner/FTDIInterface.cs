@@ -893,6 +893,7 @@ namespace opentuner
 
             if (ftStatus != FTD2XX_NET.FTDI.FT_STATUS.FT_OK)
             {
+                Log.Warning("FTDI: control port {Index} did not open: {Status}", i2c_device, ftStatus);
                 return 1;
             }
 
@@ -900,6 +901,7 @@ namespace opentuner
 
             if (ftStatus != FTD2XX_NET.FTDI.FT_STATUS.FT_OK)
             {
+                Log.Warning("FTDI: stream port {Index} did not open: {Status}", ts_device, ftStatus);
                 return 1;
             }
             ftStatus = ftdiDevice_ts.SetTimeouts(250, 500);
@@ -914,11 +916,13 @@ namespace opentuner
 
                 if (ftStatus != FTD2XX_NET.FTDI.FT_STATUS.FT_OK)
                 {
+                    Log.Warning("FTDI: second stream port {Index} did not open: {Status}", ts_device2, ftStatus);
                     return 1;
                 }
                 ftStatus = ftdiDevice_ts2.SetTimeouts(250, 500);
                 if (ftStatus != FTD2XX_NET.FTDI.FT_STATUS.FT_OK)
                 {
+                    Log.Warning("FTDI: second stream port {Index} opened but refused its settings: {Status}", ts_device2, ftStatus);
                     return 1;
                 }
             }

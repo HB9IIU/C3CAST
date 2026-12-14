@@ -495,19 +495,31 @@ namespace QocastPlayer.Receiver
                         return null;
                     }
 
-                    Log.Information("Receiver: opening " + name + " (i2c " + i2c_port + ", ts " + ts_port + ")");
+                    Log.Information("Receiver: opening " + name + " (i2c " + i2c_port + ", ts " + ts_port + ", second ts "
+                        + (ts_port2 == 99 ? "none found" : ts_port2.ToString()) + ")");
                     // second stream port (tuner 2): only a MiniTiouner Pro 2 opens it (channel 2); any other tuner uses tuner 1 only
                     uint ts2_port = 99;
                     if (attempt == Attempt.MiniTiouner && name == "Minitiouner Pro 2" && ts_port2 != 99)
                         ts2_port = ts_port2;
-                    err = hardware.hw_init(i2c_port, ts_port, ts2_port);
+                    lock (MiniTiounerCount.DriverLock)
+                        err = hardware.hw_init(i2c_port, ts_port, ts2_port);
+                    // the second port of a Pro 2 can refuse to open once (seen on a user's PC): ask again
+                    for (int again = 1; err != 0 && ts2_port != 99 && again <= 5; again++)
+                    {
+                        Log.Warning("Receiver: open with the second stream port failed, trying again ({Again} of 5)", again);
+                        hardware.hw_close();
+                        Thread.Sleep(500);
+                        lock (MiniTiounerCount.DriverLock)
+                            err = hardware.hw_init(i2c_port, ts_port, ts2_port);
+                    }
                     if (err != 0 && ts2_port != 99)
                     {
                         // the second port would not open: as before, channel 1 alone
                         Log.Warning("Receiver: second stream port did not open, channel 1 only");
                         hardware.hw_close();
                         ts2_port = 99;
-                        err = hardware.hw_init(i2c_port, ts_port, 99);
+                        lock (MiniTiounerCount.DriverLock)
+                            err = hardware.hw_init(i2c_port, ts_port, 99);
                     }
                     if (err != 0)
                     {
@@ -517,6 +529,7 @@ namespace QocastPlayer.Receiver
                         return null;
                     }
 
+                    Log.Information("Receiver: opened " + name + ", second stream port " + (ts2_port != 99 ? "open" : "not opened"));
                     return new Session(owner, hardware, name, ts2_port != 99);
                 }
                 catch (Exception ex)
@@ -563,6 +576,7 @@ namespace QocastPlayer.Receiver
             // channel 2: same LNB and input settings as channel 1, demodulator and tuner 2
             public void Tune2(TuneRequest request)
             {
+                Log.Information("Receiver: channel 2 tune, IF {If} kHz, {Rate} kS/s", request.IfKhz, request.SymbolRateKsps);
                 PlayerConfig config = _owner._config;
                 bool inputB = config.rf_input == "B";
                 byte psu = config.lnb_power == "vertical" ? (byte)1 : config.lnb_power == "horizontal" ? (byte)2 : (byte)0;
@@ -626,6 +640,10 @@ namespace QocastPlayer.Receiver
                 byte[] data = new byte[4096];
                 var pending = new List<byte>();
                 bool reading = false, synced = false;
+                // every 10 s while locked: bytes read, failed reads, whether packets were found (no data must show too)
+                long rateBytes = 0, sentBytes = 0;
+                int failedReads = 0;
+                DateTime rateSince = DateTime.UtcNow;
                 IPEndPoint target = new IPEndPoint(IPAddress.Loopback, _owner.Tuner2UdpPort);
 
                 using (var udp = new UdpClient())
@@ -647,15 +665,30 @@ namespace QocastPlayer.Receiver
                                 pending.Clear();
                                 synced = false;
                                 reading = true;
+                                rateBytes = sentBytes = 0;
+                                failedReads = 0;
+                                rateSince = DateTime.UtcNow;
+                            }
+
+                            double seconds = (DateTime.UtcNow - rateSince).TotalSeconds;
+                            if (seconds >= 10)
+                            {
+                                Log.Information("Receiver: channel 2 stream {Rate} kbit/s, sent {Sent} kbit/s to UDP {Port}, packets found {Synced}, failed reads {Failed}",
+                                    (int)(rateBytes * 8 / seconds / 1000), (int)(sentBytes * 8 / seconds / 1000), _owner.Tuner2UdpPort, synced, failedReads);
+                                rateBytes = sentBytes = 0;
+                                failedReads = 0;
+                                rateSince = DateTime.UtcNow;
                             }
 
                             uint dataRead = 0;
                             if (_hardware.transport_read(PicoTunerInterface.TS1, ref data, ref dataRead) != 0)
                             {
+                                failedReads++;
                                 Thread.Sleep(10);
                                 continue;
                             }
 
+                            rateBytes += dataRead;
                             if (!_streaming2 || _closing)
                                 continue;
 
@@ -675,6 +708,7 @@ namespace QocastPlayer.Receiver
                                 try { udp.Send(pending.GetRange(0, 1316).ToArray(), 1316, target); }
                                 catch (SocketException) { }     // nobody listens (yet): the stream is simply dropped
                                 pending.RemoveRange(0, 1316);
+                                sentBytes += 1316;
                             }
                         }
                     }

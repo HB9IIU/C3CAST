@@ -12,10 +12,20 @@ namespace QocastPlayer
             "NIM tuner A", "MiniTiouner_Pro_TS2 A", "MiniTiouner A", "Minitiouner S A", "MiniTiouner-Express A"
         };
 
+        // Held while ports are listed or opened: the driver rebuilds its device list at each listing, and ports are
+        // opened by their position in it.
+        public static readonly object DriverLock = new object();
+
         private static int _count;
         private static DateTime _checked = DateTime.MinValue;
 
         public static int Count()
+        {
+            lock (DriverLock)
+                return CountLocked();
+        }
+
+        private static int CountLocked()
         {
             if ((DateTime.UtcNow - _checked).TotalSeconds < 3)
                 return _count;

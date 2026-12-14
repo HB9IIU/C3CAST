@@ -81,7 +81,7 @@ def detect():
                 continue
             if top.startswith('USB\\' + FTDI_ID + '\\'):
                 product = _text(cfg, instance, 'bus')
-                if any(word in product.lower() for word in MINITIOUNER_WORDS):
+                if any(word in product.lower() for word in MINITIOUNER_WORDS) and "_pro_ts1" not in product.lower():
                     found['minitiouner'].append(product)
                     serial = instance.rsplit('\\', 1)[-1]
                     if serial and '&' not in serial:

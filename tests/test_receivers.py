@@ -16,6 +16,36 @@ import usb_devices
 
 
 class Receivers(unittest.TestCase):
+    def test_pro_two_ftdi_interfaces_are_one_tuner_with_two_channels(self):
+        devices = [(b'DA1SHPCEA', b'MiniTiouner_Pro_TS1 A'),
+                   (b'DA1SHPCEB', b'MiniTiouner_Pro_TS1 B'),
+                   (b'DA5VYFA9A', b'MiniTiouner_Pro_TS2 A'),
+                   (b'DA5VYFA9B', b'MiniTiouner_Pro_TS2 B')]
+
+        class Driver:
+            def FT_CreateDeviceInfoList(self, count):
+                count._obj.value = len(devices)
+                return 0
+
+            def FT_GetDeviceInfoList(self, nodes, count):
+                for node, (serial, description) in zip(nodes, devices):
+                    node.SerialNumber, node.Description = serial, description
+                return 0
+
+        instances = [r'USB\VID_0403&PID_6010\DA1SHPCE', r'USB\VID_0403&PID_6010\DA5VYFA9']
+        def product(cfg, instance, kind):
+            return 'MiniTiouner_Pro_TS1' if instance.endswith('DA1SHPCE') else 'MiniTiouner_Pro_TS2'
+
+        with patch.object(tuner_assignment.ctypes, 'WinDLL', return_value=Driver(), create=True), \
+             patch.object(usb_devices, '_manager', return_value=None), \
+             patch.object(usb_devices, '_instance_ids', return_value=instances), \
+             patch.object(usb_devices, '_text', side_effect=product), \
+             patch.object(tuner_assignment.pico_network, 'found', return_value=[]):
+            self.assertEqual(usb_devices.detect()[0]['count'], 1)
+            slots = tuner_assignment._enumerate()
+        self.assertEqual([(s['channel'], s['serial']) for s in slots],
+                         [(1, 'DA5VYFA9'), (2, 'DA5VYFA9')])
+
     def test_unlocked_udp_wait_is_cancelled_promptly(self):
         source = UdpSource(0, first_timeout=30)
         result = []

@@ -47,7 +47,7 @@ def free_tuners():
     for node in nodes[:count.value]:
         description = node.Description.decode(errors="replace")
         serial = node.SerialNumber.decode(errors="replace")
-        if description.startswith(NAMES) and description.rstrip().endswith(" A") and serial:
+        if description.startswith(NAMES) and "_Pro_TS1" not in description and description.rstrip().endswith(" A") and serial:
             found.add(serial[:-1])
     return sorted(found)
 

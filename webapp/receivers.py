@@ -21,6 +21,8 @@ _local = False                  # Local mode: never remembered, C3CAST always st
 
 def _port(kind=socket.SOCK_STREAM):
     with socket.socket(socket.AF_INET, kind) as sock:
+        if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         sock.bind(('127.0.0.1', 0))
         return sock.getsockname()[1]
 
