@@ -32,27 +32,22 @@ CLOCK_TUNING_FILE = paths.RESOURCE / "testcards" / "sbb_clock.qoweb.json"
 _S = dict
 QO100 = {
     (125, "1/2"): _S(size="640x360", audio_k=16, channels=1, pcr_ms=30, pat_s=0.45),
-    (125, "3/5"): _S(size="640x360", audio_k=16, channels=1, pcr_ms=30, pat_s=0.45),
     (125, "2/3"): _S(size="640x360", audio_k=24, channels=1, pcr_ms=30, pat_s=0.45),
     (125, "3/4"): _S(size="640x360", audio_k=24, channels=1, pcr_ms=30, pat_s=0.45),
     (125, "4/5"): _S(size="640x360", audio_k=24, channels=1, pcr_ms=30, pat_s=0.45),
     (250, "1/2"): _S(size="854x480", audio_k=24, channels=1, pcr_ms=30, pat_s=0.45),
-    (250, "3/5"): _S(size="960x540", audio_k=32, channels=1, pcr_ms=30, pat_s=0.4),
     (250, "2/3"): _S(size="960x540", audio_k=32, channels=1, pcr_ms=30, pat_s=0.4),
     (250, "3/4"): _S(size="960x540", audio_k=32, channels=1, pcr_ms=30, pat_s=0.4),
     (250, "4/5"): _S(size="960x540", audio_k=32, channels=1, pcr_ms=30, pat_s=0.4),
     (333, "1/2"): _S(size="960x540", audio_k=32, channels=1, pcr_ms=30, pat_s=0.4),
-    (333, "3/5"): _S(size="960x540", audio_k=32, channels=1, pcr_ms=30, pat_s=0.4),
     (333, "2/3"): _S(size="1280x720", audio_k=32, channels=1, pcr_ms=20, pat_s=0.4),
     (333, "3/4"): _S(size="1280x720", audio_k=32, channels=1, pcr_ms=20, pat_s=0.4),
     (333, "4/5"): _S(size="1280x720", audio_k=32, channels=1, pcr_ms=20, pat_s=0.4),
     (500, "1/2"): _S(size="1280x720", audio_k=32, channels=1, pcr_ms=20, pat_s=0.4),
-    (500, "3/5"): _S(size="1280x720", audio_k=32, channels=1, pcr_ms=20, pat_s=0.4),
     (500, "2/3"): _S(size="1600x900", audio_k=48, channels=1, pcr_ms=20, pat_s=0.2),
     (500, "3/4"): _S(size="1600x900", audio_k=48, channels=1, pcr_ms=20, pat_s=0.2),
     (500, "4/5"): _S(size="1600x900", audio_k=48, channels=1, pcr_ms=20, pat_s=0.2),
     (1000, "1/2"): _S(size="1920x1080", audio_k=96, channels=2, pcr_ms=20, pat_s=0.1),
-    (1000, "3/5"): _S(size="1920x1080", audio_k=96, channels=2, pcr_ms=20, pat_s=0.1),
     (1000, "2/3"): _S(size="1920x1080", audio_k=96, channels=2, pcr_ms=20, pat_s=0.1),
     (1000, "3/4"): _S(size="1920x1080", audio_k=96, channels=2, pcr_ms=20, pat_s=0.1),
     (1000, "4/5"): _S(size="1920x1080", audio_k=128, channels=2, pcr_ms=20, pat_s=0.1),
@@ -155,10 +150,57 @@ def settings(sr_ks, fec, tuning=None, codec="h265"):
     # QOCAST's video-rate stretch (up to 1.3) was tuned on NVENC, which undershoots on the static clock card. x265 follows
     # its target, so with the stretch video + audio could exceed the multiplex: software encoding uses the plain budget.
     rate = 0.8 if codec == "h266" else 0.9 if codec == "av1" else tuning.get("rate", 1.0) if encoder == "hevc_nvenc" else 1.0
-    return {"codec": codec, "encoder": encoder, "size": size, "fps": tuning.get("fps", 30), "multipass": tuning.get("multipass", "disabled"),
+    best = encoder == "hevc_nvenc" and best_supported()
+    if best:
+        bufsize = video                                                  # one second of video: delay does not matter
+    return {"best": best, "codec": codec, "encoder": encoder, "size": size, "fps": tuning.get("fps", 30), "multipass": tuning.get("multipass", "disabled"),
             "capacity": cap, "muxrate": mux, "audio_k": t["audio_k"], "channels": t["channels"],
             "pcr_ms": t["pcr_ms"], "pat_s": t["pat_s"], "sdt_s": SDT_PERIOD_S,
             "video_bps": round(video * rate), "bufsize": round(bufsize * rate), "rate": rate}
+
+
+# Picture sizes for moving video (camera, OBS), every codec: the operator's own table, mostly smaller than QO100, which the
+# clock and still pictures keep (they leave much of the channel empty: there a smaller picture only loses detail).
+MOVING_SOURCES = ("camera", "obs")
+_FECS = ("1/2", "2/3", "3/4", "4/5")
+MOVING_SIZES = {(sr, fec): size for sr, sizes in {
+    125: ("640x360", "854x480", "854x480", "854x480"),
+    250: ("854x480", "854x480", "854x480", "960x540"),
+    333: ("854x480", "960x540", "1280x720", "1280x720"),
+    500: ("1280x720", "1280x720", "1280x720", "1280x720"),
+    1000: ("1280x720", "1600x900", "1600x900", "1600x900")}.items() for fec, size in zip(_FECS, sizes)}
+
+
+def table_size(sr_ks, fec, source):
+    """The picture size for this source before any test on this computer."""
+    return (MOVING_SIZES if source in MOVING_SOURCES else {k: v["size"] for k, v in QO100.items()})[(sr_ks, fec)]
+
+
+def capped_size(sr_ks, fec, size, source):
+    """A size passed in the computer test, never bigger than the table size (an older test may have passed a bigger one)."""
+    if size and source in MOVING_SOURCES:
+        return min(size, table_size(sr_ks, fec, source), key=lambda v: int(v.split("x")[0]))
+    return size
+
+
+# Best quality, always, for H.265 on an NVIDIA card: the encoder looks ahead and works more carefully, at the price of about
+# a second of delay.
+_BEST_OPTIONS = ["-bf", "4", "-rc-lookahead", "32", "-multipass", "fullres"]
+_best_ok = None
+
+
+def best_supported():
+    """Can this PC's graphics card do the best-quality settings? Older NVIDIA cards cannot. Decided once by a short trial encode."""
+    global _best_ok
+    if _best_ok is None:
+        try:
+            r = subprocess.run([str(FFMPEG), "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=black:s=256x256:r=30:d=2",
+                                "-c:v", "hevc_nvenc", "-preset:v", "p7", "-tune:v", "hq", "-b_ref_mode", "middle", *_BEST_OPTIONS,
+                                "-f", "null", "-"], capture_output=True, timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            _best_ok = r.returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            _best_ok = False
+    return _best_ok
 
 
 def plan(sr_ks, fec, source, codec="h265", picture=None, size=None, boost=1.0):
@@ -174,6 +216,8 @@ def source_settings(source, sr_ks, fec, codec="h265", picture=None, size=None, b
     enlarged: it sits at its own size on a 16:9 canvas (s["still"] == "pad"); a bigger one is shrunk to the table size ("fit").
     size: for the camera, OBS or the clock, the picture size this PC passed in the computer test (camera_test.py) instead of the table size."""
     s = settings(sr_ks, fec, clock_tuning(sr_ks, fec) if source == "clock" else None, codec)
+    if source in MOVING_SOURCES:
+        s["size"], size = table_size(sr_ks, fec, source), capped_size(sr_ks, fec, size, source)
     if source == "picture" and picture:
         # size: the biggest picture size this PC passed in the computer test; a bigger picture is shrunk to it, a smaller one keeps its own size
         s["size"], s["still"] = still_size(size or s["size"], picture_dimensions(picture))
@@ -185,6 +229,8 @@ def source_settings(source, sr_ks, fec, codec="h265", picture=None, size=None, b
         # the computer test found spare room in the channel: more video bitrate (camera_test.py checked that it still fits)
         s["video_bps"], s["bufsize"] = round(s["video_bps"] * boost), round(s["bufsize"] * boost)
         s["rate"] = round(s["rate"] * boost, 3)
+    if s["best"]:
+        s["bufsize"] = s["video_bps"]                      # also after a raised video rate
     return s
 
 
@@ -246,11 +292,12 @@ def _video_options(s, size, video, extra):
                 "-b:v", video, "-minrate", video, "-maxrate", video, "-bufsize", str(s["bufsize"]),
                 "-x264-params", f"keyint={gop}:min-keyint={gop}:nal-hrd=cbr:force-cfr=1"]
     if s["encoder"] in ("h264_nvenc", "hevc_nvenc"):
+        best = s.get("best")
         return ["-c:v", s["encoder"], *size, "-r", str(s["fps"]),
-                "-b_ref_mode", "disabled", "-profile:v", "main", "-pix_fmt", "yuv420p",
-                "-preset:v", "p7", "-tune:v", "ll", "-rc:v", "cbr", "-g", gop,
+                "-b_ref_mode", "middle" if best else "disabled", "-profile:v", "main", "-pix_fmt", "yuv420p",
+                "-preset:v", "p7", "-tune:v", "hq" if best else "ll", "-rc:v", "cbr", "-g", gop,
                 "-b:v", video, "-minrate", video, "-maxrate", str(int(video) + 1),
-                "-bufsize", str(s["bufsize"]), *extra]
+                "-bufsize", str(s["bufsize"]), *(_BEST_OPTIONS if best else extra)]
     return ["-c:v", "libx265", *size, "-r", str(s["fps"]), "-profile:v", "main", "-pix_fmt", "yuv420p",
             "-preset", x265_preset(s["size"]), "-tune", "zerolatency",
             "-b:v", video, "-maxrate", video, "-bufsize", str(s["bufsize"]),

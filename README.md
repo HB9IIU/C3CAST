@@ -4,7 +4,9 @@
 
 **Plug. Flash. Play.** A small web console for DVB-S2 amateur TV from a low-cost ESP32-C3 board. **Windows 10/11.**
 
-**New in 1.1.0:** **OBS** as a fourth source, **Test my computer** (finds the biggest picture size your PC can encode live), a live **Zoom** for the USB camera, your own **music for still pictures**, a **Local** mode for practising at home, and a **Help** page with the board pinout.
+**New in 1.1.1:** a sharper picture with H.265 on NVIDIA graphics cards, and **Test my computer** for OBS now also raises the video bitrate when there is room.
+
+**Since 1.1.0:** **OBS** as a fourth source, **Test my computer** (finds the biggest picture size your PC can encode live), a live **Zoom** for the USB camera, your own **music for still pictures**, a **Local** mode for practising at home, and a **Help** page with the board pinout.
 
 Since 1.0.0 you can also watch up to two signals with the integrated receivers (RTL-SDR, MiniTiouner or PicoTuner).
 
@@ -68,9 +70,9 @@ built and tested on this XIAO. SP8ESA's own project uses an ESP32-C3 SuperMini.
   - **OBS**: stream from OBS Studio to C3CAST over SRT (Settings, Stream, Custom, server `srt://127.0.0.1:9001`); the picture and sound go on air, and OBS may stay on before and after. The **i** button next to OBS explains the steps.
 - **Frequency**: click a free slot on the **live QO-100 wideband spectrum** (the BATC feed) or just type it
   (2300 to 2450 MHz, always possible, also offline and for bench tests). The page shows the downlink slot and whether it *looks* free on the live spectrum. That is only a hint: always listen first.
-- **Link settings**: DVB-S2 QPSK, symbol rates 125 / 250 / 333 / 500 / 1000 kS/s, FEC 1/2, 3/5, 2/3, 3/4 or 4/5, output level with limits you set yourself ([what that means](#output-level)).
-- **Video settings are automatic**: picture size, bitrate and audio follow the symbol rate (AAC-LC audio, the same strategy as QOCAST), from one size table that is the same for H.264, H.265, H.266 and AV1. H.264 and H.265 use the NVIDIA GPU encoder when there is one, otherwise software encoding; H.266 and AV1 always use software encoding. You never set video parameters yourself.
-- **Test my computer**: for the camera, OBS and the SBB clock, one button finds the biggest picture size *your* computer can encode live for the codec, symbol rate and FEC you selected. It runs the real encoder for about 10 seconds per size, starting with the biggest, and nothing goes on air. The result is remembered and used from then on; a **Size table** link shows all sizes.
+- **Link settings**: DVB-S2 QPSK, symbol rates 125 / 250 / 333 / 500 / 1000 kS/s, FEC 1/2, 2/3, 3/4 or 4/5, output level with limits you set yourself ([what that means](#output-level)).
+- **Video settings are automatic**: picture size, bitrate and audio follow the symbol rate (AAC-LC audio, the same strategy as QOCAST), from two size tables (one for the camera and OBS, one for pictures and the clock) that are the same for H.264, H.265, H.266 and AV1. H.264 and H.265 use the NVIDIA GPU encoder when there is one, otherwise software encoding; H.266 and AV1 always use software encoding. You never set video parameters yourself.
+- **Test my computer**: for the camera, OBS and the SBB clock, one button finds the biggest picture size *your* computer can encode live for the codec, symbol rate and FEC you selected. It runs the real encoder for about 10 seconds per size, starting with the biggest, and nothing goes on air. For OBS it then raises the video bitrate in small steps while enough of the channel stays free. The result is remembered and used from then on; a **Size table** link shows all sizes.
 - **Satellite and Local mode**: Local is for practising at home, your receiver hears your own transmitter directly and the spectrum shows a simulated signal of yours. Switch back to Satellite to receive other stations.
 - **Remembers your settings**: source, symbol rate, FEC, codec, output level, picture and camera are saved when you press **Start** and are back the next time you open the app.
 - **Help page**: the **Help** button at the top explains the sources, the codecs, the computer test and the modes, and shows the board pinout.
@@ -120,10 +122,12 @@ The plot shows the firmware's whole range (1 to 480), which the measurements cov
 
 ## Video codecs
 
-Choose **H.264, H.265, H.266 or AV1** under the symbol rate. The picture size comes from one table for all of them, and the note under the codec buttons says
-whether the GPU or the processor encodes.
+Choose **H.264, H.265, H.266 or AV1** under the symbol rate. The picture sizes are the same for all of them, and the note under the codec buttons says
+whether the GPU or the processor encodes. The camera and OBS are often sent smaller than pictures and the clock (at 500 kS/s: 1280x720), because
+that looks cleaner for moving pictures.
 
-- **H.264 and H.265** use the NVIDIA GPU encoder when there is one, otherwise software encoding. H.265 is the usual choice.
+- **H.264 and H.265** use the NVIDIA GPU encoder when there is one, otherwise software encoding. H.265 is the usual choice. With H.265 on a recent NVIDIA card C3CAST always encodes for the best picture,
+  which makes the delay about one second longer.
 - **H.266 (VVC) and AV1** are experimental. They use the processor, need a second or two before the first picture, and the larger picture sizes may not keep up
   in real time on every computer: press **Test my computer** to find out. A first [benchmark on an i5-11600K](docs/H266_BENCHMARK_2026-10-29.md) found the
   higher-resolution H.266 profiles too slow.
@@ -140,9 +144,19 @@ directly to it.
 
 ## Status
 
-Version **1.1.0** is in preparation; **1.0.1** is the latest published package. Version 1.0.0 was the first stable version: the portable build passed automated
+Version **1.1.1** is the latest package. Version 1.0.0 was the first stable version: the portable build passed automated
 checks and the user confirmed it working with real receivers, as the screenshot above shows (two MiniTiouners receiving simultaneously).
 The firmware comes from the SP8ESA project, so its limits apply: see his page for compatibility details.
+
+### What's new in 1.1.1
+
+- Sharper picture with H.265 on NVIDIA graphics cards, with new picture sizes for camera and OBS
+- Test my computer for OBS now also raises the video bitrate when there is room
+- The spectrum shows strong signals in full
+- MiniTiouner Pro 2: the second receiver opens more reliably
+- FEC 3/5 has been removed from the transmit settings (receiving it still works)
+
+**Please note:** with H.265 on NVIDIA the delay is about one second longer than before.
 
 ### What's new in 1.1.0
 

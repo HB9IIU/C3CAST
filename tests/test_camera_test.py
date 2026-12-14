@@ -1,6 +1,7 @@
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "webapp"))
@@ -8,6 +9,17 @@ import app as web  # noqa: E402
 import camera_test as ct  # noqa: E402
 import qo100_enc  # noqa: E402
 import stream_tx  # noqa: E402
+
+def setUpModule():
+    """These tests are about the table sizes: without the best-quality encoding (test_best_quality.py), whatever this PC's graphics card can do."""
+    global _best
+    _best = mock.patch.object(qo100_enc, "_best_ok", False)
+    _best.start()
+
+
+def tearDownModule():
+    _best.stop()
+
 
 
 class Judge(unittest.TestCase):
@@ -79,7 +91,7 @@ class SpareRoom(unittest.TestCase):
             self.assertEqual(ct.remembered_boost("h265", 500, "3/4", "obs"), 1.0)
             self.assertIsNone(ct.remembered("h265", 500, "3/4", "obs"))
 
-    def test_only_the_clock_gets_the_sharper_picture(self):
+    def test_the_camera_never_tries_a_higher_rate(self):
         calls = []
 
         def fake(command_for, size, fps, mux, cancel, boost=1.0):
@@ -96,7 +108,7 @@ class SpareRoom(unittest.TestCase):
                     t.start("h265", 500, "3/4", None, source)
                     t.thread.join(10)
                     self.assertEqual(t.status()["state"], "done")
-                    self.assertEqual(len(calls) > 1, source == "clock", source)
+                    self.assertEqual(len(calls) > 1, source in ("obs", "clock"), source)   # OBS tries, this picture does not use it
                     self.assertEqual(ct.remembered_boost("h265", 500, "3/4", source) > 1.0, source == "clock", source)
         finally:
             ct.trial, ct.FILE = real_trial, real_file
@@ -124,15 +136,15 @@ class SpareRoom(unittest.TestCase):
 
     def test_a_camera_that_delivers_fewer_pictures_is_not_blamed_on_the_computer(self):
         status, size = self.run_test("camera", [0.93, 0.94])         # same speed at the big and the next size: the camera is the limit
-        self.assertEqual((status["state"], size), ("done", "1600x900"))
+        self.assertEqual((status["state"], size), ("done", "1280x720"))
         self.assertIn("about 28 pictures per second", status["text"])
         self.assertEqual([s["state"] for s in status["steps"]][:3], ["ok", "wait", "wait"])
 
     def test_a_slow_computer_is_still_slow(self):
         status, size = self.run_test("camera", [0.5, 0.7, 0.9, 1.0])      # smaller sizes get faster: the computer is the limit
-        self.assertEqual((status["state"], size), ("done", "854x480"))
+        self.assertEqual((status["state"], size), ("done", "640x360"))
         status, size = self.run_test("camera", [0.93, 0.80, 0.97])        # speed changes with the size: the computer is the limit
-        self.assertEqual((status["state"], size), ("done", "960x540"))
+        self.assertEqual((status["state"], size), ("done", "854x480"))
 
     def test_a_source_that_delivers_almost_nothing_fails(self):
         status, size = self.run_test("camera", [0.3, 0.3, 0.3, 0.3, 0.3])
@@ -150,11 +162,57 @@ class SpareRoom(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("-b:v") + 1], str(more["video_bps"]))
 
 
+class ObsBitrate(unittest.TestCase):
+    """OBS: after the size, the video bitrate goes up in steps while enough of the channel stays free."""
+
+    def ramp(self, free, stderr=""):
+        """free: empty packets (percent) per trial, the size trial first."""
+        shares = iter(free)
+        boosts = []
+        real_trial, real_file = ct.trial, ct.FILE
+
+        def fake(command_for, size, fps, mux, cancel, boost=1.0):
+            share = next(shares)
+            boosts.append(boost)
+            return True, "OK", share, {"frames": 300, "steady": 1.0, "stderr": stderr if boost > 1 else ""}
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                ct.FILE = Path(d) / "camera_sizes.json"
+                ct.trial = fake
+                t = ct.CameraTest()
+                t.start("h265", 500, "3/4", None, "obs")
+                t.thread.join(10)
+                return t.status(), boosts, ct.remembered_boost("h265", 500, "3/4", "obs")
+        finally:
+            ct.trial, ct.FILE = real_trial, real_file
+
+    def test_it_climbs_until_too_little_is_free_and_keeps_the_last_good_step(self):
+        status, boosts, kept = self.ramp([13.0, 9.0, 6.0, 3.0])
+        self.assertEqual(boosts, [1.0, 1.05, 1.1, 1.15])
+        self.assertEqual(kept, 1.1)
+        self.assertEqual([s["state"] for s in status["steps"] if s["state"] != "wait"], ["head", "ok", "head", "ok", "ok", "ok", "fail"])
+        self.assertIn("(+10%)", status["text"])
+
+    def test_no_room_means_no_steps(self):
+        status, boosts, kept = self.ramp([4.0])
+        self.assertEqual((boosts, kept, status["state"]), ([1.0], 1.0, "done"))
+
+    def test_a_rate_the_picture_does_not_use_is_not_kept(self):
+        status, boosts, kept = self.ramp([20.0, 19.9])
+        self.assertEqual((boosts, kept), ([1.0, 1.05], 1.0))
+        self.assertIn("does not need more", status["text"])
+
+    def test_a_late_stream_counts_as_too_big(self):
+        status, boosts, kept = self.ramp([13.0, 9.0], stderr="dts < pcr, TS is invalid")
+        self.assertEqual(kept, 1.0)
+
+
 class Sizes(unittest.TestCase):
     def test_candidates_start_at_the_table_size_and_go_down(self):
-        self.assertEqual(ct.candidates("h265", 500, "3/4"), ["1600x900", "1280x720", "960x540", "854x480", "640x360"])
+        self.assertEqual(ct.candidates("h265", 500, "3/4"), ["1280x720", "960x540", "854x480", "640x360"])
         self.assertEqual(ct.candidates("h265", 125, "1/2"), ["640x360"])
-        self.assertEqual(ct.candidates("av1", 500, "3/4")[0], "1600x900")        # AV1 uses the same table as the other codecs
+        self.assertEqual(ct.candidates("av1", 500, "3/4")[0], "1280x720")        # AV1 uses the same table as the other codecs
+        self.assertEqual(ct.candidates("h265", 500, "3/4", "clock")[0], "1600x900")   # the clock has the bigger table
 
     def test_remembered_size_is_used_for_the_camera_only(self):
         with tempfile.TemporaryDirectory() as d:
@@ -182,7 +240,7 @@ class Sizes(unittest.TestCase):
             self.assertEqual(r["codec"], "AV1")
             self.assertEqual([row["sr"] for row in r["rows"]], [125, 250, 333, 500, 1000])
             cell = {c["fec"]: c for c in r["rows"][3]["cells"]}["3/4"]
-            self.assertEqual((cell["size"], cell["tested"]), ("1600x900", "854x480"))     # the table size, and the tested size
+            self.assertEqual((cell["size"], cell["tested"]), ("1280x720", "854x480"))     # the table size, and the tested size
             self.assertEqual(client.get("/api/size-table?codec=nope").status_code, 400)
 
     def test_obs_sizes_are_kept_apart_and_used(self):

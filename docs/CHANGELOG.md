@@ -4,6 +4,18 @@ The version lives in `webapp/version.py` (shown on the page, the setup page and 
 Version 1.0.0 is the first stable release. Subsequent features increment the minor
 version; fixes increment the patch version. Versions 0.1 to 0.4 were internal development versions.
 
+## 1.1.1 (2026-12-14)
+- **Better picture with H.265 on NVIDIA** - the encoder now looks ahead (32 pictures), analyses each frame twice, uses B frames and one second of
+  video buffer, for every source. The delay is about one second longer. Older cards that cannot do this, software encoding and the other codecs
+  are as before.
+- **New picture sizes for camera and OBS** - their own table, mostly smaller than before, which looks cleaner for moving pictures (500 kS/s:
+  1280x720). The clock and still pictures keep the previous sizes. A smaller size that **Test my computer** found is still used.
+- **Test my computer raises the bitrate for OBS** - after the picture size it raises the video bitrate 5 % at a time (at most 30 %) while at least
+  5 % of the channel stays free, and keeps the last good step. Keep the busiest scene playing during the test.
+- **Spectrum** - the vertical scale follows the strongest signal, so a strong signal is no longer cut off at the top.
+- **MiniTiouner Pro 2** - opening the second tuner is retried; the TS1 port is no longer counted as a separate tuner.
+- **FEC 3/5** is no longer offered for transmitting. The receivers still receive it.
+
 ## 1.1.0 (2026-12-12)
 - **OBS as a source** - OBS Studio streams over SRT to `srt://127.0.0.1:9001`; a permanent listener shows a live preview and feeds the encoder, so OBS may stay on before and after a transmission. An **i** button explains the setup.
 - **Test my computer** (camera, OBS and SBB clock) - runs the real encoder for about 10 seconds per picture size, biggest first, without going on air, and remembers the biggest size that keeps up and fits the channel for each codec, symbol rate and FEC. A **Size table** link shows the sizes.

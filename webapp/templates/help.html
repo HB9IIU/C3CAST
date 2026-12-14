@@ -82,6 +82,8 @@
     <div class="ph"><svg class="i"><use href="#i-chip"/></svg>Video codecs</div>
     <div class="pb">
       <p><b>H.264</b> and <b>H.265</b> use the graphics card (GPU) when the computer has a working one, otherwise the processor. The note under the codec buttons shows which. <b>H.266</b> and <b>AV1</b> are experimental and always use the processor; they need a second or two to start. Receivers must be able to decode the codec you choose.</p>
+      <p>With H.265 on a recent NVIDIA graphics card C3CAST always encodes for the best picture: the encoder looks about a second ahead and works more carefully, so the delay is about one second longer.</p>
+      <p>The camera and OBS are often sent with a smaller picture than the clock and still pictures, because that looks cleaner for moving pictures: at 500 kS/s they are sent at 1280x720, while the clock and still pictures use up to 1600x900. The size table in C3CAST shows the size for each setting.</p>
       <p>The picture size comes from one table for all codecs. Press the <b>table size</b> link next to <b>Test my computer</b> to see it.</p>
     </div>
   </section>
@@ -94,7 +96,7 @@
         <li>It runs the real encoder for about 10 seconds per size, starting with the biggest.</li>
         <li>A size passes when the computer keeps up (no lost pictures) and the stream fits the channel.</li>
         <li>The first size that passes is remembered and used from then on. <b>Reset</b> goes back to the table size.</li>
-        <li>The OBS test needs OBS to be streaming.</li>
+        <li>The OBS test needs OBS to be streaming; keep your busiest scene playing. After the picture size it raises the video bitrate 5 % at a time, at most 30 %, while at least 5 % of the channel stays free. <b>Reset</b> also goes back to the normal bitrate.</li>
       </ul>
     </div>
   </section>

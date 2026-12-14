@@ -17,8 +17,8 @@ class FecProfiles(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def test_the_page_offers_five_fec_values_and_defaults_to_3_4(self):
-        self.assertEqual(web.FECS, ("1/2", "3/5", "2/3", "3/4", "4/5"))
+    def test_the_page_offers_four_fec_values_and_defaults_to_3_4(self):
+        self.assertEqual(web.FECS, ("1/2", "2/3", "3/4", "4/5"))
         page = web.app.test_client().get("/").data.decode()
         for fec in web.FECS:
             self.assertIn(f'value="{fec}"', page)
@@ -40,13 +40,6 @@ class FecProfiles(unittest.TestCase):
                 rates = [enc.settings(sr, fec)["capacity"] for fec in web.FECS]
                 self.assertEqual(rates, sorted(rates), sr)
 
-    def test_the_new_3_5_profile_sits_between_1_2_and_2_3(self):
-        with patch.object(enc, "video_encoder", return_value="libx265"):
-            for sr in (125, 250, 333, 500, 1000):
-                low, mid, high = (enc.settings(sr, f)["video_bps"] for f in ("1/2", "3/5", "2/3"))
-                same_size = enc.QO100[(sr, "3/5")]["size"] in (enc.QO100[(sr, "1/2")]["size"], enc.QO100[(sr, "2/3")]["size"])
-                self.assertTrue(same_size, sr)                               # a size already used by a neighbour, not a new one
-
     def test_the_server_accepts_each_fec_and_refuses_others(self):
         client = web.app.test_client()
         with patch.object(enc, "video_encoder", return_value="libx265"):
@@ -54,7 +47,7 @@ class FecProfiles(unittest.TestCase):
                 reply = client.get(f"/api/plan?sr=500000&fec={fec}&source=picture")
                 self.assertEqual(reply.status_code, 200, fec)
                 self.assertGreater(reply.get_json()["video_kbps"], 0)
-            self.assertEqual(client.get("/api/plan?sr=500000&fec=5/6&source=picture").status_code, 400)
+            self.assertEqual(client.get("/api/plan?sr=500000&fec=3/5&source=picture").status_code, 400)
 
 
 if __name__ == "__main__":

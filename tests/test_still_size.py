@@ -3,6 +3,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,6 +17,17 @@ def make_picture(folder, name, size):
     subprocess.run([str(enc.FFMPEG), "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=size={size}:rate=1",
                     "-frames:v", "1", str(path)], check=True)
     return str(path)
+
+def setUpModule():
+    """These tests are about the table sizes: without the best-quality encoding (test_best_quality.py), whatever this PC's graphics card can do."""
+    global _best
+    _best = mock.patch.object(enc, "_best_ok", False)
+    _best.start()
+
+
+def tearDownModule():
+    _best.stop()
+
 
 
 class StillSize(unittest.TestCase):

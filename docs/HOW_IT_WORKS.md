@@ -33,7 +33,7 @@ The page also lets you choose the symbol rate, error correction and output level
 
 Uncompressed video contains far too much data for a narrow radio channel. FFmpeg, a media-processing program, compresses the video using H.265 and the sound using AAC.
 
-C3CAST automatically uses an NVIDIA hardware encoder when one works on the PC, or a software encoder otherwise. It chooses picture size and data rates to suit the selected radio capacity.
+C3CAST automatically uses an NVIDIA hardware encoder when one works on the PC, or a software encoder otherwise. It chooses picture size and data rates to suit the selected radio capacity: the camera and OBS have their own, mostly smaller, picture sizes. With H.265 on a recent NVIDIA card the encoder looks about a second ahead to give a better picture.
 
 It then packages the video, audio and programme information into one continuous stream called an **MPEG transport stream**. Think of this as a conveyor belt carrying labelled packets of picture and sound.
 

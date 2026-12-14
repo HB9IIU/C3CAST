@@ -28,6 +28,8 @@ SPARE_ABOVE = 4.0                 # more empty packets than this: the video bitr
 TARGET_NULL = 3.0                 # ... aiming at this share of empty packets
 SPARE_STEPS = 3                   # at most this many raises
 MAX_BOOST = 1.3                   # and at most this factor over the table video bitrate
+OBS_STEP = 0.05                   # OBS: the video bitrate is raised this much per step ...
+OBS_MIN_NULL = 5.0                # ... while this share stays empty: an OBS picture can get busier after the test
 FILE = paths.DATA / "camera_sizes.json"
 _lock = threading.Lock()
 
@@ -40,7 +42,8 @@ def _key(codec, sr_ks, fec, source="camera"):
 def remembered(codec, sr_ks, fec, source="camera"):
     """The picture size this PC passed in the test for this codec / symbol rate / FEC (and source), or None."""
     try:
-        return json.loads(FILE.read_text()).get(_key(codec, sr_ks, fec, source))
+        size = json.loads(FILE.read_text()).get(_key(codec, sr_ks, fec, source))
+        return qo100_enc.capped_size(sr_ks, fec, size, source)
     except (OSError, ValueError):
         return None
 
@@ -96,9 +99,9 @@ def null_share(path):
     return 100.0 * nulls / total if total else None
 
 
-def candidates(codec, sr_ks, fec):
-    """Sizes to try, biggest first: the table size (with the codec's own limits) and every smaller one."""
-    top = qo100_enc.settings(sr_ks, fec, codec=codec)["size"]
+def candidates(codec, sr_ks, fec, source="camera"):
+    """Sizes to try, biggest first: the table size for this source and every smaller one."""
+    top = qo100_enc.table_size(sr_ks, fec, source)
     width = int(top.split("x")[0])
     return [s for s in SIZES if int(s.split("x")[0]) <= width]
 
@@ -237,10 +240,11 @@ class CameraTest:
         with self.lock:
             if self.state["state"] == "running":
                 raise ValueError("the test is already running")
-            sizes = candidates(codec, sr_ks, fec)
+            sizes = candidates(codec, sr_ks, fec, source)
             mux = qo100_enc.settings(sr_ks, fec, codec=codec)["muxrate"]
             self.cancel.clear()
-            self.state = {"state": "running", "source": source, "steps": [{"size": s, "state": "wait", "note": ""} for s in sizes], "size": None,
+            head = [{"size": "1. Picture size", "state": "head", "note": ""}] if source == "obs" else []
+            self.state = {"state": "running", "source": source, "steps": head + [{"size": s, "state": "wait", "note": ""} for s in sizes], "size": None,
                           "text": "", "codec": codec, "sr": sr_ks, "fec": fec,
                           "encoder": qo100_enc.settings(sr_ks, fec, codec=codec)["encoder"]}
         fps = qo100_enc.settings(sr_ks, fec, codec=codec)["fps"]
@@ -283,22 +287,61 @@ class CameraTest:
             boost, empty = wanted, found
         return boost
 
+    def _add(self, **step):
+        with self.lock:
+            self.state["steps"].append(step)
+            return len(self.state["steps"]) - 1
+
+    def _ramp(self, video, size, mux, fps, command_for, alive, empty):
+        """OBS, after the size passed with `empty` percent of empty packets: raise the video bitrate step by step and keep the last
+        step that leaves enough room. Returns (factor, why it stopped), or None when stopped or OBS went away."""
+        kbps = lambda factor: f"{round(video * factor / 1000)} kb/s"
+        self._add(size="2. Sharper picture (raising the video bitrate)", state="head", note="")
+        self._add(size=kbps(1), state="ok", note="normal" + (f", {empty:.1f} % of the channel free" if empty is not None else ""))
+        boost = 1.0
+        if empty is None or empty < OBS_MIN_NULL + 1:
+            return boost, "there is no room in the channel to raise it"
+        for k in range(1, round((MAX_BOOST - 1) / OBS_STEP) + 1):
+            wanted = round(1 + k * OBS_STEP, 2)
+            index = self._add(size=kbps(wanted), state="run", note=f"+{k * OBS_STEP:.0%}, trying ...")
+            ok, note, found, stats = trial(command_for, size, fps, mux, self.cancel, wanted)
+            if self.cancel.is_set():
+                self._step(index, state="wait", note="")
+                return None
+            if not ok and alive is not None and not alive():
+                self._step(index, state="fail", note="the source stopped sending")
+                return None
+            if ok and "dts < pcr" in stats.get("stderr", ""):
+                ok, note = False, "the stream does not fit in the channel"
+            if ok and (found is None or found < OBS_MIN_NULL):
+                ok, note = False, f"only {found or 0:.1f} % free, too tight"
+            if ok and found > empty - 0.5:                   # the encoder did not use the extra rate
+                self._step(index, state="wait", note=f"+{k * OBS_STEP:.0%}, not used by this picture")
+                return boost, "this picture does not need more"
+            if not ok:
+                self._step(index, state="fail", note=f"+{k * OBS_STEP:.0%}, {note}")
+                return boost, "the next step no longer fits"
+            self._step(index, state="ok", note=f"+{k * OBS_STEP:.0%}, {found:.1f} % of the channel free")
+            boost, empty = wanted, found
+        return boost, "this is the highest step"
+
     def _run(self, codec, sr_ks, fec, sizes, mux, fps, command_for, source, alive, finish):
         try:
             slow = []                                       # (index, speed) of sizes that failed ONLY on speed or picture count
+            head = 1 if source == "obs" else 0              # OBS has a heading above its sizes
             for i, size in enumerate(sizes):
                 if self.cancel.is_set():
                     break
-                self._step(i, state="run", note="trying ...")
+                self._step(head + i, state="run", note="trying ...")
                 ok, note, empty, stats = trial(command_for, size, fps, mux, self.cancel)
                 if self.cancel.is_set():
-                    self._step(i, state="wait", note="")
+                    self._step(head + i, state="wait", note="")
                     break
                 if not ok and alive is not None and not alive():
-                    self._step(i, state="fail", note="the source stopped sending")
+                    self._step(head + i, state="fail", note="the source stopped sending")
                     self._set(state="failed", text="OBS stopped sending during the test. Press Start Streaming in OBS and try again.")
                     return
-                self._step(i, state="ok" if ok else "fail", note=note)
+                self._step(head + i, state="ok" if ok else "fail", note=note)
                 if not ok and source in ("camera", "obs") and stats.get("frames") and judge(stats, mux, fps, stats.get("stderr", ""), ignore_speed=True)[0]:
                     slow.append((i, stats.get("steady") or stats["frames"] / SECONDS / fps))
                     # The same speed at a big and a smaller size: the camera (or OBS) is delivering fewer pictures than asked, not the
@@ -307,8 +350,8 @@ class CameraTest:
                         first = slow[0][0]
                         delivered = round(slow[-1][1] * fps)
                         for k in range(first, i + 1):
-                            self._step(k, state="wait", note="")
-                        self._step(first, state="ok", note=f"OK: the computer keeps up. The {'camera' if source == 'camera' else 'source'} delivers about {delivered} pictures per second")
+                            self._step(head + k, state="wait", note="")
+                        self._step(head + first, state="ok", note=f"OK: the computer keeps up. The {'camera' if source == 'camera' else 'source'} delivers about {delivered} pictures per second")
                         remember(codec, sr_ks, fec, sizes[first], source)
                         self._set(state="done", size=sizes[first],
                                   text=f"This computer can do {sizes[first]}. Your {'camera' if source == 'camera' else 'source'} delivers only about {delivered} pictures per second "
@@ -316,7 +359,17 @@ class CameraTest:
                         return
                 if ok:
                     video = qo100_enc.source_settings(source, sr_ks, fec, codec, None, size)["video_bps"]
-                    # Only the clock: its picture never changes, so what the test sees is what goes on air. A camera or OBS picture can get
+                    if source == "obs":                                # careful steps with a bigger safety margin (_ramp)
+                        raised = self._ramp(video, size, mux, fps, command_for, alive, empty)
+                        if raised is None:
+                            break
+                        boost, why = raised
+                        remember(codec, sr_ks, fec, size, source, boost)
+                        rate = (f"{round(video * boost / 1000)} kb/s (+{boost - 1:.0%})" if boost > 1.0
+                                else f"the normal {round(video / 1000)} kb/s")
+                        self._set(state="done", size=size, text=f"Result: {size} at {rate}, because {why}. It will be used from now on.")
+                        return
+                    # The clock's picture never changes, so what the test sees is what goes on air. A camera picture can get
                     # busier after the test, and a raised video rate would then overflow the channel.
                     boost = self._spare_room(video, size, mux, fps, command_for, alive, empty) if source == "clock" else 1.0
                     if boost is None:                                  # stopped, or the source went away

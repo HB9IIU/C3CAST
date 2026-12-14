@@ -102,6 +102,7 @@
       <div class="pb" style="line-height:1.55">
         <p id="ctWhat" style="margin:0 0 .7rem;font-weight:600"></p>
         <p id="ctIntro" style="margin:0 0 .7rem">C3CAST now runs the real encoder on your <span id="ctSource">camera</span> for about 10 seconds per picture size, starting with the biggest.</p>
+        <p id="ctObs" class="d-none" style="margin:0 0 .7rem;color:var(--bright)"><b>Keep your busiest scene playing in OBS during the whole test.</b> After the picture size, the video bitrate is raised 5 % at a time (about 10 seconds per step, at most 30 %) while at least 5 % of the channel stays free.</p>
         <p style="margin:0 0 .7rem;color:var(--dim)">A size passes when the computer keeps up (no lost pictures) and the stream fits the channel with a little room to spare. The first size that passes is remembered for this codec, symbol rate and FEC.<span id="ctSpare"> If a lot of room is left over, the test then uses it for a sharper picture (more video data).</span></p>
         <div id="ctBar" class="progress busy" style="margin:0 0 .8rem"><i></i></div>
         <ul id="ctSteps" style="list-style:none;margin:0 0 .8rem;padding:0;font-family:var(--mono)"></ul>
@@ -526,7 +527,7 @@ const CT_CODEC = {h264: 'H.264', h265: 'H.265', h266: 'H.266', av1: 'AV1'};
 function renderTest(s) {
   if (s.codec) $('ctWhat').textContent = `${CT_CODEC[s.codec]} (${s.encoder.endsWith('_nvenc') ? 'GPU' : 'software'}) · ${s.sr} kS/s · FEC ${s.fec}`;
   const colour = st => st === 'ok' ? 'var(--ok)' : st === 'fail' ? 'var(--bad)' : st === 'run' ? 'var(--bright)' : 'var(--faint)';
-  $('ctSteps').innerHTML = s.steps.map(x => `<li style="margin:.15rem 0;color:${colour(x.state)}">${CT_MARK[x.state]} ${x.size}  <span>${x.note || ''}</span></li>`).join('');
+  $('ctSteps').innerHTML = s.steps.map(x => x.state === 'head' ? `<li style="margin:.6rem 0 .2rem;font-weight:600">${x.size}</li>` : `<li style="margin:.15rem 0;color:${colour(x.state)}">${CT_MARK[x.state]} ${x.size}  <span>${x.note || ''}</span></li>`).join('');
   $('ctResult').textContent = s.text || '';
   $('ctResult').style.color = s.state === 'done' ? 'var(--ok)' : s.state === 'failed' ? 'var(--bad)' : '';
   const done = s.state !== 'running';
@@ -546,6 +547,7 @@ async function startTest() {
   $('ctTitle').textContent = {obs: 'Testing this computer with OBS', clock: 'Testing this computer with the SBB clock', picture: 'Testing this computer with the picture and music'}[source] || 'Testing this computer with the camera';
   $('ctSource').textContent = {obs: 'OBS picture', clock: 'SBB clock picture', picture: 'chosen picture and soundtrack'}[source] || 'camera';
   $('ctSpare').classList.toggle('d-none', source !== 'clock');   // only the clock's picture never changes, so only it gets the sharper picture
+  $('ctObs').classList.toggle('d-none', source !== 'obs');
   if (source === 'camera') setPreview('');           // the test needs the camera
   $('camTest').classList.remove('d-none');
   $('ctResult').textContent = 'Starting ...';

@@ -39,7 +39,7 @@ CONFIG = paths.DATA / "config.json"                    # remembered board: {"por
 FREQ_DEFAULT = "2405.000"                           # uplink MHz until you choose another
 FREQ_MIN, FREQ_MAX = 2300.0, 2450.0                 # the firmware refuses anything outside; the whole signal must fit
 SYMBOL_RATES = (125000, 250000, 333000, 500000, 1000000)
-FECS = ("1/2", "3/5", "2/3", "3/4", "4/5")      # lower FEC: less signal needed (small dishes), less bitrate; the default stays 3/4
+FECS = ("1/2", "2/3", "3/4", "4/5")      # lower FEC: less signal needed (small dishes), less bitrate; the default stays 3/4
 LEVEL_HARD_MIN, LEVEL_HARD_MAX = 1, 480            # the firmware's own range; zero is never sent (the firmware would pick a strong automatic level)
 LEVEL_LIMITS_DEFAULT = (15, 100)                    # each user sets their own lowest and highest level on the Setup page
 MAX_SECONDS = 3600                                  # safety cap: a forgotten tab cannot transmit forever
@@ -987,7 +987,7 @@ def api_size_table():
         abort(400)
     rates = sorted({sr for sr, _ in qo100_enc.QO100})
     fecs = list(dict.fromkeys(fec for _, fec in qo100_enc.QO100))
-    rows = [{"sr": sr, "cells": [{"fec": fec, "size": qo100_enc.settings(sr, fec, codec=codec)["size"],
+    rows = [{"sr": sr, "cells": [{"fec": fec, "size": qo100_enc.table_size(sr, fec, source),
                                   "tested": camera_test.remembered(codec, sr, fec, source)} for fec in fecs]} for sr in rates]
     return jsonify(codec=qo100_enc.CODECS[codec], fecs=fecs, rows=rows)
 

@@ -25,6 +25,7 @@
   const DISPLAY_CEILING = 0.58; // Fallback until a beacon plateau is visible.
   const UNITS_PER_DB = 3276.8; // BATC FFT units per dB, as used by QOCAST.
   const BEACON_HEIGHT = 0.95; // Leave 5% of the plot above the beacon.
+  const STRONG_HEIGHT = 0.88; // A station stronger than the beacon: more room, its label goes above it.
   const CHANNEL_CENTERS = Array.from({ length: 14 }, (_, index) => 10492.75 + index * 0.5);
   const canvas = document.querySelector('#spectrum');
   const status = document.querySelector('#specChip');
@@ -182,7 +183,13 @@
         // a clear beacon, retain the last scale rather than magnifying noise.
         const plateau = beaconSamples[Math.floor((beaconSamples.length - 1) * .99)] / 65535;
         if (beaconLevel > noiseFloor + 1000 && plateau > DISPLAY_FLOOR + .02) {
-          const target = DISPLAY_FLOOR + (plateau - DISPLAY_FLOOR) / BEACON_HEIGHT;
+          let target = DISPLAY_FLOOR + (plateau - DISPLAY_FLOOR) / BEACON_HEIGHT;
+          // The scale follows the strongest signal on the band, so that no plateau is ever cut off. The top 0.5 % of
+          // the bins are left out (single spikes); even a 125 kS/s signal is wider than that.
+          const strongest = sortedFrame[Math.floor((sortedFrame.length - 1) * .995)] / 65535;
+          if (strongest > plateau + UNITS_PER_DB / 2 / 65535) {
+            target = Math.max(target, DISPLAY_FLOOR + (strongest - DISPLAY_FLOOR) / STRONG_HEIGHT);
+          }
           const follow = scaleAt === null ? 1 : 1 - Math.exp(-(now - scaleAt) / 1500);
           // Gain rises immediately to prevent clipping; settles down gently.
           displayCeiling = displayCeiling === null || target >= displayCeiling
